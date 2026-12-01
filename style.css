@@ -54,3 +54,8 @@ h2{font-size:18px;margin:0 0 4px}h3{font-size:14px;color:var(--mut);margin:14px 
 .info{cursor:pointer}
 .setRow{width:100%;border:0;color:var(--fg);text-align:left;font-size:15px}.setRow small{display:block}.setHeader{display:flex;align-items:center;gap:10px;margin-bottom:10px}.setHeader button{padding:8px 12px;border-radius:10px;border:0;background:var(--card);color:var(--fg)}
 .ptable{width:100%;border-collapse:collapse;margin:12px 0 4px}.ptable td{padding:7px 4px;border-bottom:1px solid var(--bd);font-size:14px}.ptable td:last-child{text-align:right;font-weight:600}.ptable .main td{color:var(--acc)}.cmlink{display:inline-block;margin-top:10px;color:var(--acc);font-size:14px}.card .pr small{color:var(--mut);font-size:10px}
+#searchForm select{grid-column:1/-1}
+
+.card .pr{margin-top:4px}.pl{display:flex;justify-content:space-between;font-size:12px;color:var(--mut)}.pl b{color:var(--fg);font-weight:600}.pl.sg,.pl.sg b{color:var(--acc)}
+.sugbox{background:var(--card);border:1px solid var(--acc);border-radius:12px;padding:10px;margin-top:12px}.sugbox .big{color:var(--acc)}
+.valRow{display:block;margin-top:10px;font-size:13px;color:var(--mut)}.valRow select{width:100%;margin-top:4px}
