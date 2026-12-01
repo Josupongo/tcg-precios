@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="TCG Precios">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="stylesheet" href="style.css?v=13">
+<link rel="stylesheet" href="style.css?v=14">
 <title>TCG Precios</title>
 </head>
 <body>
@@ -34,7 +34,10 @@
         <option value="ja">日本語</option>
       </select>
       <select id="setSel" aria-label="Colección"><option value="">Todas las colecciones</option></select>
-      <input id="q" type="search" placeholder="Nombre de la carta (ej. Gengar). Vacío = toda la colección" autocomplete="off" enterkeyhint="search">
+      <div class="qwrap">
+        <input id="q" type="search" placeholder="Nombre de la carta (ej. Gengar). Vacío = toda la colección" autocomplete="off" enterkeyhint="search">
+        <ul id="sugList" class="sug" hidden></ul>
+      </div>
       <button type="submit">Buscar</button>
     </form>
     <div id="results" class="grid"></div>
@@ -72,6 +75,6 @@
   <span>Versión <b id="appVersion"></b></span>
   <button id="updateAppBtn" type="button">Buscar actualización de la app</button>
 </footer>
-<script src="app.js?v=13"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>

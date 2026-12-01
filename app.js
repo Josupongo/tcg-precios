@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v13';
+const APP_VERSION = 'v14';
 // Datos: API pública TCGdex (https://tcgdex.dev). Precios de Cardmarket en EUR.
 const API = 'https://api.tcgdex.net/v2';
 const PAGE_SIZE = 24;
@@ -102,16 +102,60 @@ async function loadSets() {
     }
   } catch { /* se queda solo "Todas" */ }
 }
-$('lang').onchange = () => { loadSets(); };
-$('setSel').onchange = () => { $('searchForm').requestSubmit(); };
+$('lang').onchange = () => { hideSug(); loadSets(); };
+$('setSel').onchange = () => { hideSug(); $('searchForm').requestSubmit(); };
 
 $('searchForm').onsubmit = e => {
   e.preventDefault();
+  hideSug();
   searchState = { q: $('q').value.trim(), lang: $('lang').value, setId: $('setSel').value, page: 1 };
   resetResults();
   if (searchState.setId) openSet();
   else if (searchState.q) runSearch();
 };
+
+// ---------- Sugerencias mientras escribes ----------
+let sugToken = 0, sugTimer = null;
+const setNamesCache = new Map();
+function hideSug() { sugToken++; $('sugList').hidden = true; }
+async function fetchSuggestions(q) {
+  const lang = $('lang').value, setId = $('setSel').value;
+  let names;
+  if (setId) {
+    const k = lang + ':' + setId;
+    if (!setNamesCache.has(k)) setNamesCache.set(k, api(`/${lang}/sets/${encodeURIComponent(setId)}`).then(d => (d.cards || []).map(c => c.name)));
+    names = (await setNamesCache.get(k)).filter(n => norm(n).includes(norm(q)));
+  } else {
+    names = (await api(`/${lang}/cards?name=${encodeURIComponent(q)}&pagination:page=1&pagination:itemsPerPage=60`)).map(c => c.name);
+  }
+  const nq = norm(q), seen = new Set(), out = [];
+  for (const n of names) { const k = norm(n); if (!seen.has(k)) { seen.add(k); out.push(n); } }
+  out.sort((a, b) => (norm(b).startsWith(nq) - norm(a).startsWith(nq)) || a.length - b.length);
+  return out.slice(0, 8);
+}
+$('q').addEventListener('input', () => {
+  clearTimeout(sugTimer);
+  const q = $('q').value.trim();
+  if (q.length < 2) { hideSug(); return; }
+  sugTimer = setTimeout(async () => {
+    const tok = ++sugToken;
+    try {
+      const names = await fetchSuggestions(q);
+      if (tok !== sugToken) return;
+      const ul = $('sugList');
+      ul.innerHTML = '';
+      for (const n of names) {
+        const li = document.createElement('li');
+        const b = document.createElement('button');
+        b.type = 'button'; b.textContent = n;
+        b.onpointerdown = e => { e.preventDefault(); $('q').value = n; hideSug(); $('searchForm').requestSubmit(); };
+        li.appendChild(b); ul.appendChild(li);
+      }
+      ul.hidden = !names.length;
+    } catch { hideSug(); }
+  }, 250);
+});
+$('q').addEventListener('blur', () => setTimeout(hideSug, 200));
 $('moreBtn').onclick = () => {
   if (searchState.setId) showSetCards();
   else { searchState.page++; runSearch(); }
@@ -129,12 +173,16 @@ const noImgEl = () => { const d = document.createElement('div'); d.className = '
 function renderCardTiles(list, lang) {
   const tiles = [];
   for (const c of list) {
-    const el = document.createElement('button');
-    el.className = 'card';
+    const el = document.createElement('div');
+    el.className = 'card resCard';
+    el.setAttribute('role', 'button');
     const img = imgUrl(c);
     el.innerHTML = `${img ? `<img loading="lazy" src="${esc(img)}" alt="">` : '<div class="noimg">Cargando…</div>'}
-      <div class="nm">${esc(c.name)}</div><div class="sub">${esc(c.id)}</div><div class="pr">…</div>`;
+      <div class="nm">${esc(c.name)}</div><div class="sub">${esc(c.id)}</div><div class="pr">…</div>
+      <button type="button" class="addq" aria-label="Añadir a mi colección">+</button>`;
     el.onclick = () => openCard(c.id, lang);
+    const aq = el.querySelector('.addq');
+    aq.onclick = e => { e.stopPropagation(); quickAdd(lang, c.id, aq); };
     $('results').appendChild(el);
     tiles.push({ el, id: c.id });
   }
@@ -212,6 +260,71 @@ function showSetCards() {
   $('moreBtn').hidden = setShown >= setCards.length;
 }
 
+// ---------- Añadir a la colección (compartido) ----------
+const cardVariants = card => (card.variants_detailed?.length ? card.variants_detailed : [{ variantId: 'default', type: 'normal' }]);
+function addCardToColl(card, lang, variantId, qty = 1, cost = null, date = today()) {
+  const variants = cardVariants(card);
+  const v = variants.find(x => x.variantId === variantId) || variants[0];
+  const key = `${lang}:${card.id}:${v.variantId}`;
+  const p2 = priceOf(card, v.variantId);
+  let it = coll.find(x => x.key === key);
+  if (it) it.qty += qty;
+  else {
+    it = {
+      key, id: card.id, lang, variantId: v.variantId, variant: variantLabel(v) || 'normal', qty,
+      name: card.name, set: card.set?.name || '', image: cardImage(card),
+      price: p2?.value ?? null, prevPrice: null, low: p2?.low ?? null, trend: p2?.trend ?? null, sugg: p2?.sugg ?? null, prevSugg: null, updated: Date.now(),
+      history: p2?.value != null ? [[Date.now(), p2.value]] : [], costTotal: 0, costQty: 0, buys: []
+    };
+    coll.push(it);
+  }
+  if (cost != null) { it.costTotal = (it.costTotal || 0) + cost * qty; it.costQty = (it.costQty || 0) + qty; }
+  (it.buys = it.buys || []).push({ date, qty, cost });
+  save(); renderTotals();
+  if (!$('viewColl').hidden) renderColl();
+  return it;
+}
+let toastTimer = null;
+function toast(msg) {
+  let t = document.getElementById('toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; t.className = 'toast'; document.body.appendChild(t); }
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 1800);
+}
+// "+" de los resultados: añade 1 unidad sin entrar en la carta; si hay varias variantes, deja elegir.
+async function quickAdd(lang, id, btn) {
+  btn.disabled = true;
+  try {
+    const card = await getCard(lang, id);
+    const vs = cardVariants(card);
+    if (vs.length === 1) {
+      addCardToColl(card, lang, vs[0].variantId);
+      toast(`Añadida: ${card.name}`);
+      btn.textContent = '✓'; setTimeout(() => { btn.textContent = '+'; }, 1200);
+    } else openVariantPicker(card, lang);
+  } catch { toast('No se pudo añadir. Inténtalo de nuevo.'); }
+  btn.disabled = false;
+}
+function openVariantPicker(card, lang) {
+  const vs = cardVariants(card);
+  const owned = v => coll.find(x => x.key === `${lang}:${card.id}:${v.variantId}`)?.qty || 0;
+  const draw = () => {
+    $('sheetContent').innerHTML = `<h2>${esc(card.name)}</h2>
+      <p class="stats">${esc(card.set?.name)} · ${esc(card.localId)}<br>Elige la variante que quieres añadir.</p>
+      <div class="vlist">${vs.map(v => `<div class="vopt"><span>${esc(variantLabel(v) || 'normal')}${owned(v) ? ` <small class="stats">(tienes ×${owned(v)})</small>` : ''}</span>
+        <span><b>${eur(priceOf(card, v.variantId)?.sugg)}</b> <button type="button" class="addv" data-v="${esc(v.variantId)}">+</button></span></div>`).join('')}</div>
+      <button class="ghost" id="vpMore" type="button">Ver ficha completa (precio pagado, cantidad…)</button>`;
+    document.querySelectorAll('.addv').forEach(b => b.onclick = () => {
+      addCardToColl(card, lang, b.dataset.v);
+      toast(`Añadida: ${card.name}`);
+      draw();
+    });
+    $('vpMore').onclick = () => openCard(card.id, lang);
+  };
+  openSheet('');
+  draw();
+}
+
 // ---------- Ficha de carta ----------
 function suggestBox(p) {
   const vals = [p.avg1, p.avg7, p.avg30].filter(v => v != null);
@@ -271,24 +384,8 @@ async function openCard(id, lang) {
       }
       if ($('useSugg')) $('useSugg').onclick = () => { form.cost = numStr(p.sugg); $('buyCost').value = form.cost; };
       $('addBtn').onclick = () => {
-        const v = variants.find(x => x.variantId === sel);
-        const key = `${lang}:${card.id}:${sel}`;
-        const p2 = priceOf(card, sel);
         const qty = Math.max(1, parseInt(form.qty, 10) || 1), cost = parseNum(form.cost), date = form.date || today();
-        let it = coll.find(x => x.key === key);
-        if (it) it.qty += qty;
-        else {
-          it = {
-            key, id: card.id, lang, variantId: sel, variant: variantLabel(v) || 'normal', qty,
-            name: card.name, set: card.set?.name || '', image: cardImage(card),
-            price: p2?.value ?? null, prevPrice: null, low: p2?.low ?? null, trend: p2?.trend ?? null, sugg: p2?.sugg ?? null, prevSugg: null, updated: Date.now(),
-            history: p2?.value != null ? [[Date.now(), p2.value]] : [], costTotal: 0, costQty: 0, buys: []
-          };
-          coll.push(it);
-        }
-        if (cost != null) { it.costTotal = (it.costTotal || 0) + cost * qty; it.costQty = (it.costQty || 0) + qty; }
-        (it.buys = it.buys || []).push({ date, qty, cost });
-        save(); renderTotals();
+        addCardToColl(card, lang, sel, qty, cost, date);
         $('addBtn').textContent = 'Añadida ✓';
       };
     };
@@ -357,21 +454,23 @@ function purchaseHtml(c) {
     <button class="danger" id="ecDel" style="margin-top:8px">Quitar de mi colección</button></div>`;
 }
 async function openCardChart(c) {
-  openSheet(`<h2>${esc(c.name)}</h2><p class="stats">${esc(c.set)} · ${LANGS[c.lang]} · ${esc(c.variant)}</p><p class="msg">Cargando…</p>`);
-  let own = lineChart((c.history || []).map(p => [dayLabel(p[0]), p[1]]));
-  let market = '<p class="msg">No disponible.</p>';
-  try {
-    const card = await api(`/${c.lang}/cards/${encodeURIComponent(c.id)}`);
-    const p = priceOf(card, c.variantId);
-    if (p) {
-      const now = Date.now(), D = 86400000;
-      market = lineChart([[dayLabel(now - 30 * D), p.avg30], [dayLabel(now - 7 * D), p.avg7], [dayLabel(now - 1 * D), p.avg1], [dayLabel(now), p.value]]);
-    }
-  } catch {}
-  $('sheetContent').innerHTML = `<h2>${esc(c.name)}</h2><p class="stats">${esc(c.set)} · ${LANGS[c.lang]} · ${esc(c.variant)}</p>
+  const head = `<h2>${esc(c.name)}</h2><p class="stats">${esc(c.set)} · ${LANGS[c.lang]} · ${esc(c.variant)}</p>`;
+  openSheet(head + '<p class="msg">Cargando…</p>');
+  let card = null;
+  try { card = await getCard(c.lang, c.id); } catch {}
+  const vs = card ? cardVariants(card) : [];
+  const owned = v => coll.find(x => x.key === `${c.lang}:${c.id}:${v.variantId}`)?.qty || 0;
+  const link = card && priceOf(card, c.variantId)?.idProduct
+    ? `<a class="cmlink" href="https://www.cardmarket.com/es/Pokemon/Products?idProduct=${encodeURIComponent(priceOf(card, c.variantId).idProduct)}" target="_blank" rel="noopener">Ver en Cardmarket ↗</a>` : '';
+  $('sheetContent').innerHTML = `${head}${link}
     ${purchaseHtml(c)}
-    <h3>Últimos 30 días (medias Cardmarket)</h3>${market}
-    <h3>Mi historial</h3>${own}`;
+    ${vs.length > 1 ? `<h3>Variantes de esta carta</h3><div class="vlist">${vs.map(v => `<div class="vopt"><span>${esc(variantLabel(v) || 'normal')}${owned(v) ? ` <small class="stats">(tienes ×${owned(v)})</small>` : ''}</span>
+      <span><b>${eur(priceOf(card, v.variantId)?.sugg)}</b> <button type="button" class="addv" data-v="${esc(v.variantId)}">+</button></span></div>`).join('')}</div>` : ''}`;
+  document.querySelectorAll('.addv').forEach(b => b.onclick = () => {
+    addCardToColl(card, c.lang, b.dataset.v);
+    toast(`Añadida: ${card.name}`);
+    openCardChart(c);
+  });
   $('ecSave').onclick = () => {
     const v = parseNum($('ecCost').value);
     if (v == null) { c.costQty = 0; c.costTotal = 0; } else { c.costQty = c.qty; c.costTotal = v * c.qty; }
