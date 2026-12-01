@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v12';
+const APP_VERSION = 'v13';
 // Datos: API pública TCGdex (https://tcgdex.dev). Precios de Cardmarket en EUR.
 const API = 'https://api.tcgdex.net/v2';
 const PAGE_SIZE = 24;
@@ -148,6 +148,8 @@ async function loadPrices(tiles, lang, token) {
       const pr = t.el.querySelector('.pr');
       try {
         const card = await getCard(lang, t.id);
+        const sub = t.el.querySelector('.sub');
+        if (card.set?.name) sub.innerHTML = `<b class="setname">${esc(card.set.name)}</b><br>${esc(card.localId)}${card.set.cardCount?.official ? '/' + esc(card.set.cardCount.official) : ''}${card.rarity ? ' · ' + esc(card.rarity) : ''}`;
         const p = priceOf(card, card.variants_detailed?.[0]?.variantId);
         pr.innerHTML = p?.value != null
           ? `<div class="pl"><span>Desde</span><b>${eur(p.low)}</b></div><div class="pl"><span>Tendencia</span><b>${eur(p.trend)}</b></div><div class="pl sg"><span>Sugerido</span><b>${eur(p.sugg)}</b></div>`
@@ -509,7 +511,7 @@ function renderColl() {
            <div class="pl"><span>Rentabilidad</span><b>${pct == null ? '—' : `<span class="${pct > 0 ? 'up' : pct < 0 ? 'down' : 'flat'}">${pct > 0 ? '+' : ''}${pct.toFixed(1)}%</span>`}</b></div>`;
       el.innerHTML = `${c.image ? `<img loading="lazy" src="${esc(c.image)}" alt="">` : '<div class="noimg">Sin imagen</div>'}
         <div class="nm">${esc(c.name)} <span class="badge">×${c.qty}</span></div>
-        <div class="sub">${esc(c.set)} · ${LANGS[c.lang]} · ${esc(c.variant)}</div>
+        <div class="sub"><b class="setname">${esc(c.set)}</b><br>${esc(String(c.id).split('-').pop())} · ${LANGS[c.lang]} · ${esc(c.variant)}</div>
         <div class="pr">
           <div class="pl"><span>Desde</span><b>${eur(c.low)}</b></div>
           <div class="pl"><span>Tendencia</span><b>${eur(c.trend ?? c.price)}</b></div>
