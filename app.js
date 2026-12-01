@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v11';
+const APP_VERSION = 'v12';
 // Datos: API pública TCGdex (https://tcgdex.dev). Precios de Cardmarket en EUR.
 const API = 'https://api.tcgdex.net/v2';
 const PAGE_SIZE = 24;
@@ -387,6 +387,13 @@ const COND_CARD = ['Near Mint (NM)', 'Excelente (EX)', 'Buena (GD)', 'Poco jugad
 const COND_PROD = ['Nuevo, sellado', 'Abierto', 'Sellado con daños leves en la caja'];
 const LANG_NAME = { es: 'Español', en: 'Inglés', ja: 'Japonés', otro: '' };
 const WALLA_MARGINS = [0, 5, 10, 15, 20, 25, 30, 35, 40, 50];
+function copyNow(text) { // copia sin esperar, para no perder el permiso del toque antes de abrir otra página
+  const legacy = () => {
+    const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select();
+    try { document.execCommand('copy'); } catch {} t.remove();
+  };
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).catch(legacy); else legacy();
+}
 async function copyText(text, btn) {
   const old = btn.textContent;
   try { await navigator.clipboard.writeText(text); }
@@ -424,8 +431,8 @@ function openSell(it, kind) {
       <label>Descripción<textarea id="wDesc" rows="9"></textarea></label>
     </div>
     <div class="copyrow"><button class="ghost" id="wCopyT">Copiar título</button><button class="ghost" id="wCopyD">Copiar descripción</button><button class="ghost" id="wCopyP">Copiar precio</button></div>
-    <button class="primary" id="wOpen">Abrir Wallapop (subir artículo) ↗</button>
-    <p class="msg">Sube fotos reales de tu carta, no las de internet. Cambiar el estado vuelve a generar el título y la descripción. El enlace de Wallapop puede abrirse en el navegador en vez de en su app.</p>`);
+    <button class="primary" id="wOpen">Copiar título y abrir Wallapop ↗</button>
+    <p class="msg">Al abrir Wallapop, pega el título y rellena el resto. Vuelve aquí para copiar la descripción y el precio. Sube fotos reales de tu carta, no las de internet. Cambiar el estado vuelve a generar el título y la descripción. El enlace de Wallapop puede abrirse en el navegador en vez de en su app.</p>`);
   const fill = (what) => {
     const pr = calcPrice();
     $('wBase').textContent = base != null ? `Base: ${eur(base)} + ${st.margin}% = ${eur(pr)}` : 'Sin precio base: escribe tú el precio.';
@@ -440,7 +447,11 @@ function openSell(it, kind) {
   $('wCopyT').onclick = e => copyText($('wTitle').value, e.target);
   $('wCopyD').onclick = e => copyText($('wDesc').value, e.target);
   $('wCopyP').onclick = e => copyText($('wPrice').value, e.target);
-  $('wOpen').onclick = () => window.open('https://es.wallapop.com/app/catalog/upload', '_blank', 'noopener');
+  $('wOpen').onclick = () => {
+    copyNow($('wTitle').value);
+    $('wOpen').textContent = '✓ Título copiado. Abriendo Wallapop…';
+    window.open('https://es.wallapop.com/app/catalog/upload', '_blank', 'noopener');
+  };
 }
 
 // ---------- Colección ----------
