@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1d2433">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="TCG Precios">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+<title>TCG Precios</title>
+</head>
+<body>
+<header>
+  <div class="total">
+    <span class="label">Valor de mi colección</span>
+    <span id="totalValue" class="big">0,00 €</span>
+    <span id="totalDelta" class="delta"></span>
+  </div>
+  <nav>
+    <button id="tabSearch" class="tab active">Buscar</button>
+    <button id="tabColl" class="tab">Colección <span id="collCount"></span></button>
+  </nav>
+</header>
+
+<main>
+  <section id="viewSearch">
+    <form id="searchForm">
+      <select id="lang" aria-label="Idioma">
+        <option value="es">Español</option>
+        <option value="en">English</option>
+        <option value="ja">日本語</option>
+      </select>
+      <input id="q" type="search" placeholder="Nombre de la carta (ej. Charizard)" autocomplete="off" enterkeyhint="search">
+      <button type="submit">Buscar</button>
+    </form>
+    <div id="results" class="grid"></div>
+    <button id="moreBtn" class="more" hidden>Ver más</button>
+    <p id="searchMsg" class="msg"></p>
+  </section>
+
+  <section id="viewColl" hidden>
+    <div class="toolbar">
+      <button id="refreshBtn">Actualizar precios</button>
+      <button id="chartBtn">Gráfico</button>
+      <button id="exportBtn">Exportar</button>
+      <label class="fileBtn">Importar<input id="importFile" type="file" accept="application/json" hidden></label>
+    </div>
+    <p id="refreshMsg" class="msg"></p>
+    <div id="collList"></div>
+  </section>
+</main>
+
+<div id="sheet" class="sheet" hidden>
+  <div class="sheetBody">
+    <button id="sheetClose" class="close" aria-label="Cerrar">×</button>
+    <div id="sheetContent"></div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
