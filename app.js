@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v9';
+const APP_VERSION = 'v10';
 // Datos: API pública TCGdex (https://tcgdex.dev). Precios de Cardmarket en EUR.
 const API = 'https://api.tcgdex.net/v2';
 const PAGE_SIZE = 24;
@@ -24,7 +24,9 @@ const save = () => {
 const today = () => new Date().toISOString().slice(0, 10);
 const parseNum = t => { const n = parseFloat(String(t ?? '').replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : null; };
 const unitCost = it => (it.costQty > 0 ? it.costTotal / it.costQty : null);
-const profitOf = (it, unitVal) => (it.costQty > 0 && unitVal != null ? unitVal * it.costQty - it.costTotal : null);
+// Sin precio pagado = salió de un sobre (coste 0 €), así que el beneficio es todo el valor.
+const paidTotal = it => it.costTotal || 0;
+const profitOf = (it, unitVal) => (unitVal != null ? unitVal * it.qty - paidTotal(it) : null);
 const plHtml = v => (v == null ? '' : `<span class="${v > 0 ? 'up' : v < 0 ? 'down' : 'flat'}">${v > 0 ? '+' : v < 0 ? '−' : ''}${eur(Math.abs(v))}</span>`);
 const numStr = n => String(Math.round(n * 100) / 100).replace('.', ',');
 const PROD_TYPES = ['ETB (Caja de Entrenador Élite)', 'Colección Ultra Premium', 'Blister', 'Sobre', 'Display (caja de sobres)', 'Booster Bundle', 'Lata (Tin)', 'Colección especial / Box', 'Mazo', 'Otro'];
@@ -253,8 +255,9 @@ async function openCard(id, lang) {
         <p class="stats">Variante elegida (toca otra para cambiar). Actualizado: ${p?.updated ? new Date(p.updated).toLocaleDateString('es-ES') : '—'}</p>
         <div class="vlist">${variants.map(v => `<button class="vopt ${v.variantId === sel ? 'sel' : ''}" data-v="${esc(v.variantId)}"><span>${esc(variantLabel(v) || 'normal')}</span><b>${eur(priceOf(card, v.variantId)?.sugg)}</b></button>`).join('')}</div>
         <div class="form">
+          <p class="stats">Si salió de un sobre, déjalo vacío (cuenta 0 €). Si quieres, pon lo que te costó el sobre repartido entre sus cartas.</p>
           <label>Cantidad<input id="buyQty" type="number" min="1" inputmode="numeric" value="${esc(form.qty)}"></label>
-          <label>Precio pagado por carta (€) · opcional<input id="buyCost" type="text" inputmode="decimal" placeholder="ej. 35,00" value="${esc(form.cost)}"></label>
+          <label>Precio pagado por carta (€)<input id="buyCost" type="text" inputmode="decimal" placeholder="vacío = salió de un sobre (0 €)" value="${esc(form.cost)}"></label>
           <label>Fecha de compra<input id="buyDate" type="date" value="${esc(form.date)}"></label>
           ${p?.sugg != null ? `<button type="button" class="ghost" id="useSugg">Usar precio sugerido (${eur(p.sugg)})</button>` : ''}
         </div>
@@ -344,7 +347,7 @@ function openTotalChart() {
 function purchaseHtml(c) {
   const u = unitCost(c), pl = profitOf(c, cur(c));
   return `<div class="sugbox"><div class="stats">Mi compra · ${c.qty} ud.</div>
-    <div class="form"><label>Precio medio pagado por carta (€)<input id="ecCost" type="text" inputmode="decimal" value="${u != null ? numStr(u) : ''}" placeholder="vacío = sin registrar"></label></div>
+    <div class="form"><label>Precio medio pagado por carta (€)<input id="ecCost" type="text" inputmode="decimal" value="${u != null ? numStr(u) : ''}" placeholder="vacío = salió de un sobre (0 €)"></label></div>
     ${pl != null ? `<div class="stats">Beneficio / pérdida actual: ${plHtml(pl)}</div>` : ''}
     ${(c.buys || []).length ? `<div class="stats">Registro de compras:<br>${c.buys.map(b => `${esc(b.date)} · ${esc(b.qty)} ud · ${b.cost != null ? eur(b.cost) : 'sin precio'}`).join('<br>')}</div>` : ''}
     <button class="primary" id="ecSave">Guardar precio pagado</button>
@@ -396,16 +399,16 @@ function renderTotals() {
 }
 function renderSummary() {
   let invested = 0, valueBought = 0;
-  for (const c of coll) if (c.costQty > 0) { invested += c.costTotal; valueBought += (cur(c) ?? 0) * c.costQty; }
-  for (const p of prods) if (p.costQty > 0) { invested += p.costTotal; valueBought += (p.value ?? 0) * p.costQty; }
-  if (!invested) { $('summary').innerHTML = ''; return; }
-  const pl = valueBought - invested, pct = (pl / invested) * 100;
-  $('summary').innerHTML = `<div class="sugbox"><div class="stats">Lo que has invertido (solo lo que tiene precio pagado)</div>
+  for (const c of coll) { invested += paidTotal(c); valueBought += (cur(c) ?? 0) * c.qty; }
+  for (const p of prods) { invested += paidTotal(p); valueBought += (p.value ?? 0) * p.qty; }
+  if (!coll.length && !prods.length) { $('summary').innerHTML = ''; return; }
+  const pl = valueBought - invested, pct = invested > 0 ? (pl / invested) * 100 : null;
+  $('summary').innerHTML = `<div class="sugbox"><div class="stats">Lo que no tiene precio pagado cuenta como salido de un sobre (0 €).</div>
     <div class="pl"><span>Invertido</span><b>${eur(invested)}</b></div>
-    <div class="pl"><span>Valor actual de eso</span><b>${eur(valueBought)}</b></div>
-    <div class="pl"><span>Beneficio / pérdida</span><b>${plHtml(pl)} (${pct > 0 ? '+' : ''}${pct.toFixed(1)}%)</b></div></div>`;
+    <div class="pl"><span>Valor actual</span><b>${eur(valueBought)}</b></div>
+    <div class="pl"><span>Beneficio / pérdida</span><b>${plHtml(pl)}${pct == null ? '' : ` (${pct > 0 ? '+' : ''}${pct.toFixed(1)}%)`}</b></div></div>`;
 }
-const costLine = (it, unitVal) => (it.costQty > 0 ? `<br><small>Pagado ${eur(unitCost(it))} c/u · ${plHtml(profitOf(it, unitVal))}</small>` : '');
+const costLine = (it, unitVal) => `<br><small>${paidTotal(it) > 0 ? `Pagado ${eur(paidTotal(it) / it.qty)} c/u` : 'De sobre (0 €)'} · ${plHtml(profitOf(it, unitVal))}</small>`;
 function shrinkQty(it, delta) {
   const avg = unitCost(it);
   it.qty += delta;
@@ -423,13 +426,12 @@ function renderColl() {
       const el = document.createElement('div');
       el.className = 'card collcard';
       const pl = profitOf(c, cur(c));
-      const pct = pl != null && c.costTotal ? (pl / c.costTotal) * 100 : null;
+      const pct = pl != null && paidTotal(c) > 0 ? (pl / paidTotal(c)) * 100 : null;
       const d = cur(c) != null && prv(c) != null && cur(c) !== prv(c) ? ((cur(c) - prv(c)) / prv(c)) * 100 : null;
-      const costBlock = c.costQty > 0
-        ? `<div class="pl sep"><span>Pagado</span><b>${eur(unitCost(c))}</b></div>
-           <div class="pl"><span>Beneficio${c.costQty < c.qty ? ` (${c.costQty} ud)` : ''}</span><b>${plHtml(pl)}</b></div>
-           <div class="pl"><span>Rentabilidad</span><b>${pct == null ? '—' : `<span class="${pct > 0 ? 'up' : pct < 0 ? 'down' : 'flat'}">${pct > 0 ? '+' : ''}${pct.toFixed(1)}%</span>`}</b></div>`
-        : '<div class="pl sep"><span>Sin precio pagado · toca para añadirlo</span></div>';
+      const paid = paidTotal(c) > 0;
+      const costBlock = `<div class="pl sep"><span>Pagado c/u</span><b>${paid ? eur(paidTotal(c) / c.qty) : 'de sobre (0 €)'}</b></div>
+           <div class="pl"><span>Beneficio</span><b>${plHtml(pl)}</b></div>
+           <div class="pl"><span>Rentabilidad</span><b>${pct == null ? '—' : `<span class="${pct > 0 ? 'up' : pct < 0 ? 'down' : 'flat'}">${pct > 0 ? '+' : ''}${pct.toFixed(1)}%</span>`}</b></div>`;
       el.innerHTML = `${c.image ? `<img loading="lazy" src="${esc(c.image)}" alt="">` : '<div class="noimg">Sin imagen</div>'}
         <div class="nm">${esc(c.name)} <span class="badge">×${c.qty}</span></div>
         <div class="sub">${esc(c.set)} · ${LANGS[c.lang]} · ${esc(c.variant)}</div>
@@ -510,7 +512,7 @@ function openProduct(p) {
       <label>Tipo<select id="pType">${PROD_TYPES.map(t => `<option ${t === d.type ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
       <label>Idioma<select id="pLang">${langs.map(l => `<option ${l === d.lang ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label>Cantidad<input id="pQty" type="number" min="1" inputmode="numeric" value="${d.qty}"></label>
-      <label>Precio pagado por unidad (€)<input id="pCost" type="text" inputmode="decimal" value="${uc != null ? numStr(uc) : ''}" placeholder="ej. 54,99"></label>
+      <label>Precio pagado por unidad (€)<input id="pCost" type="text" inputmode="decimal" value="${uc != null ? numStr(uc) : ''}" placeholder="vacío = regalo / de sobre (0 €)"></label>
       <label>Valor actual por unidad (€) · lo pones tú<input id="pValue" type="text" inputmode="decimal" value="${d.value != null ? numStr(d.value) : ''}" placeholder="ej. 70"></label>
       <label>Fecha de compra<input id="pDate" type="date" value="${esc(d.date || today())}"></label>
       <label>Notas<input id="pNote" type="text" value="${esc(d.note)}" placeholder="sellado, dónde lo compré…"></label>
