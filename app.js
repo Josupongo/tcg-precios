@@ -1,4 +1,5 @@
 'use strict';
+const APP_VERSION = 'v7';
 // Datos: API pública TCGdex (https://tcgdex.dev). Precios de Cardmarket en EUR.
 const API = 'https://api.tcgdex.net/v2';
 const PAGE_SIZE = 24;
@@ -434,5 +435,24 @@ $('importFile').onchange = async e => {
 // ---------- Inicio ----------
 renderTotals();
 loadSets();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  // Cuando hay una versión nueva de la app, se recarga sola (no hace falta volver a añadir el icono).
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloading) { reloading = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    reg.update();
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update(); });
+  }).catch(() => {});
+}
+$('appVersion').textContent = APP_VERSION;
+$('updateAppBtn').onclick = async () => {
+  $('updateAppBtn').textContent = 'Actualizando…';
+  try {
+    const regs = await navigator.serviceWorker.getRegistrations();
+    await Promise.all(regs.map(r => r.unregister()));
+    await Promise.all((await caches.keys()).map(k => caches.delete(k)));
+  } catch {}
+  location.reload();
+};
 if (coll.length) { showTab('coll'); refreshPrices(); }
