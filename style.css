@@ -11,9 +11,9 @@ nav{display:flex;gap:8px;margin-top:8px}
 .tab{flex:1;padding:9px;border:0;border-radius:10px;background:var(--card);color:var(--fg);font-size:15px}
 .tab.active{background:var(--acc);color:#111;font-weight:600}
 main{padding:12px}
-#searchForm{display:flex;gap:6px;margin-bottom:12px}
+#searchForm{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:12px}#searchForm #q,#searchForm button{grid-column:1/-1}
 input,select,button{font:inherit}
-#q{flex:1;min-width:0;padding:10px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--fg)}
+#q{min-width:0;padding:10px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--fg)}
 select{padding:10px 6px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--fg)}
 #searchForm button,.toolbar button,.fileBtn,.more,.primary{padding:10px 14px;border-radius:10px;border:0;background:var(--acc);color:#111;font-weight:600}
 .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
@@ -52,3 +52,5 @@ select{padding:10px 6px;border-radius:10px;border:1px solid var(--bd);background
 
 h2{font-size:18px;margin:0 0 4px}h3{font-size:14px;color:var(--mut);margin:14px 0 4px}
 .info{cursor:pointer}
+.setRow{width:100%;border:0;color:var(--fg);text-align:left;font-size:15px}.setRow small{display:block}.setHeader{display:flex;align-items:center;gap:10px;margin-bottom:10px}.setHeader button{padding:8px 12px;border-radius:10px;border:0;background:var(--card);color:var(--fg)}
+.ptable{width:100%;border-collapse:collapse;margin:12px 0 4px}.ptable td{padding:7px 4px;border-bottom:1px solid var(--bd);font-size:14px}.ptable td:last-child{text-align:right;font-weight:600}.ptable .main td{color:var(--acc)}.cmlink{display:inline-block;margin-top:10px;color:var(--acc);font-size:14px}.card .pr small{color:var(--mut);font-size:10px}

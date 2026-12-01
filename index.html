@@ -33,9 +33,14 @@
         <option value="en">English</option>
         <option value="ja">日本語</option>
       </select>
+      <select id="mode" aria-label="Buscar por">
+        <option value="card">Carta</option>
+        <option value="set">Colección</option>
+      </select>
       <input id="q" type="search" placeholder="Nombre de la carta (ej. Charizard)" autocomplete="off" enterkeyhint="search">
       <button type="submit">Buscar</button>
     </form>
+    <div id="setHeader" class="setHeader" hidden><button id="backBtn" type="button">← Colecciones</button><b id="setTitle"></b></div>
     <div id="results" class="grid"></div>
     <button id="moreBtn" class="more" hidden>Ver más</button>
     <p id="searchMsg" class="msg"></p>

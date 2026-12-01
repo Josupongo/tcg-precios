@@ -26,7 +26,7 @@ function priceOf(card, variantId) {
   const v = (card.variants_detailed || []).find(x => x.variantId === variantId);
   const cm = v?.pricing?.cardmarket ?? card.pricing?.cardmarket;
   if (!cm) return null;
-  return { value: cm.trend ?? cm.avg ?? cm.low ?? null, low: cm.low, avg1: cm.avg1, avg7: cm.avg7, avg30: cm.avg30 };
+  return { value: cm.trend ?? cm.avg ?? cm.low ?? null, low: cm.low, trend: cm.trend, avg: cm.avg, avg1: cm.avg1, avg7: cm.avg7, avg30: cm.avg30, idProduct: v?.thirdParty?.cardmarket ?? cm.idProduct, updated: cm.updated };
 }
 const variantLabel = v => [v.type, v.foil, v.size && v.size !== 'standard' && v.size !== 'estándar' ? v.size : null].filter(Boolean).join(' · ');
 
@@ -42,44 +42,141 @@ $('tabSearch').onclick = () => showTab('search');
 $('tabColl').onclick = () => showTab('coll');
 
 // ---------- Búsqueda ----------
-let searchState = { q: '', lang: 'es', page: 1 };
+// view: 'cards' (búsqueda por nombre), 'sets' (lista de colecciones), 'setcards' (cartas de una colección)
+let searchState = { q: '', lang: 'es', mode: 'card', view: 'cards', page: 1 };
+let setCards = [], setShown = 0, searchToken = 0;
+const cardCache = new Map();
+const getCard = (lang, id) => {
+  const k = lang + ':' + id;
+  if (!cardCache.has(k)) cardCache.set(k, api(`/${lang}/cards/${encodeURIComponent(id)}`).catch(e => { cardCache.delete(k); throw e; }));
+  return cardCache.get(k);
+};
+
+$('mode').onchange = () => { $('q').placeholder = $('mode').value === 'set' ? 'Colección (ej. 30 aniversario, Escarlata)' : 'Nombre de la carta (ej. Charizard)'; };
 $('searchForm').onsubmit = e => {
   e.preventDefault();
-  searchState = { q: $('q').value.trim(), lang: $('lang').value, page: 1 };
+  searchState = { q: $('q').value.trim(), lang: $('lang').value, mode: $('mode').value, view: 'cards', page: 1 };
   if (!searchState.q) return;
-  $('results').innerHTML = '';
-  runSearch();
+  resetResults();
+  if (searchState.mode === 'set') runSetSearch(); else runSearch();
 };
-$('moreBtn').onclick = () => { searchState.page++; runSearch(); };
+$('moreBtn').onclick = () => {
+  if (searchState.view === 'setcards') showSetCards();
+  else { searchState.page++; runSearch(); }
+};
+$('backBtn').onclick = () => { resetResults(); runSetSearch(); };
+function resetResults() {
+  searchToken++;
+  $('results').innerHTML = '';
+  $('results').className = 'grid';
+  $('setHeader').hidden = true;
+  $('moreBtn').hidden = true;
+  $('searchMsg').textContent = '';
+}
+
+// Dibuja tarjetas y rellena el precio de cada una en segundo plano.
+function renderCardTiles(list, lang) {
+  const tiles = [];
+  for (const c of list) {
+    const el = document.createElement('button');
+    el.className = 'card';
+    const img = imgUrl(c);
+    el.innerHTML = `${img ? `<img loading="lazy" src="${esc(img)}" alt="">` : '<div class="noimg">Sin imagen</div>'}
+      <div class="nm">${esc(c.name)}</div><div class="sub">${esc(c.id)}</div><div class="pr">…</div>`;
+    el.onclick = () => openCard(c.id, lang);
+    $('results').appendChild(el);
+    tiles.push({ el, id: c.id });
+  }
+  loadPrices(tiles, lang, searchToken);
+}
+async function loadPrices(tiles, lang, token) {
+  const queue = [...tiles];
+  const worker = async () => {
+    while (queue.length && token === searchToken) {
+      const t = queue.shift();
+      const pr = t.el.querySelector('.pr');
+      try {
+        const card = await getCard(lang, t.id);
+        const p = priceOf(card, card.variants_detailed?.[0]?.variantId);
+        pr.innerHTML = p?.value != null ? `${eur(p.value)} <small>tendencia</small>` : 'Sin precio';
+        if (p?.value == null) pr.style.color = 'var(--mut)';
+      } catch { pr.textContent = '—'; }
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+}
 
 async function runSearch() {
   const { q, lang, page } = searchState;
+  const token = searchToken;
   $('searchMsg').textContent = 'Buscando…';
   $('moreBtn').hidden = true;
   try {
     const list = await api(`/${lang}/cards?name=${encodeURIComponent(q)}&pagination:page=${page}&pagination:itemsPerPage=${PAGE_SIZE}`);
+    if (token !== searchToken) return;
     if (!list.length && page === 1) { $('searchMsg').textContent = 'Sin resultados.'; return; }
     $('searchMsg').textContent = '';
-    for (const c of list) {
-      const el = document.createElement('button');
-      el.className = 'card';
-      const img = imgUrl(c);
-      el.innerHTML = `${img ? `<img loading="lazy" src="${esc(img)}" alt="">` : '<div class="noimg">Sin imagen</div>'}
-        <div class="nm">${esc(c.name)}</div><div class="sub">${esc(c.id)}</div><div class="pr">&nbsp;</div>`;
-      el.onclick = () => openCard(c.id, lang);
-      $('results').appendChild(el);
-    }
+    renderCardTiles(list, lang);
     $('moreBtn').hidden = list.length < PAGE_SIZE;
   } catch (err) {
     $('searchMsg').textContent = 'Error de red. Inténtalo de nuevo.';
   }
 }
 
+// ---------- Búsqueda por colección ----------
+async function runSetSearch() {
+  const { q, lang } = searchState;
+  const token = searchToken;
+  searchState.view = 'sets';
+  $('searchMsg').textContent = 'Buscando colecciones…';
+  try {
+    const sets = await api(`/${lang}/sets?name=${encodeURIComponent(q)}`);
+    if (token !== searchToken) return;
+    if (!sets.length) { $('searchMsg').textContent = 'Sin colecciones con ese nombre.'; return; }
+    $('searchMsg').textContent = `${sets.length} colecciones. Toca una para ver sus cartas.`;
+    $('results').className = '';
+    for (const st of sets) {
+      const el = document.createElement('button');
+      el.className = 'row setRow';
+      el.innerHTML = `<div class="info"><b>${esc(st.name)}</b><small>${esc(st.id)} · ${esc(st.cardCount?.total)} cartas</small></div><span>›</span>`;
+      el.onclick = () => openSet(st.id, st.name);
+      $('results').appendChild(el);
+    }
+  } catch {
+    $('searchMsg').textContent = 'Error de red. Inténtalo de nuevo.';
+  }
+}
+async function openSet(id, name) {
+  const lang = searchState.lang;
+  resetResults();
+  searchState.view = 'setcards';
+  $('setTitle').textContent = name;
+  $('setHeader').hidden = false;
+  $('searchMsg').textContent = 'Cargando cartas…';
+  const token = searchToken;
+  try {
+    const set = await api(`/${lang}/sets/${encodeURIComponent(id)}`);
+    if (token !== searchToken) return;
+    setCards = set.cards || [];
+    setShown = 0;
+    $('searchMsg').textContent = `${setCards.length} cartas.`;
+    showSetCards();
+  } catch {
+    $('searchMsg').textContent = 'Error de red. Inténtalo de nuevo.';
+  }
+}
+function showSetCards() {
+  const chunk = setCards.slice(setShown, setShown + PAGE_SIZE);
+  setShown += chunk.length;
+  renderCardTiles(chunk, searchState.lang);
+  $('moreBtn').hidden = setShown >= setCards.length;
+}
+
 // ---------- Ficha de carta ----------
 async function openCard(id, lang) {
   openSheet('<p class="msg">Cargando…</p>');
   try {
-    const card = await api(`/${lang}/cards/${encodeURIComponent(id)}`);
+    const card = await getCard(lang, id);
     const variants = card.variants_detailed?.length
       ? card.variants_detailed
       : [{ variantId: 'default', type: 'normal' }];
@@ -92,13 +189,21 @@ async function openCard(id, lang) {
           <div>
             <h2>${esc(card.name)}</h2>
             <div class="stats">${esc(card.set?.name)} · ${esc(card.localId)}/${esc(card.set?.cardCount?.official)}<br>${esc(card.rarity)} · ${LANGS[lang]}</div>
-            <div class="big" style="margin-top:8px">${eur(p?.value)}</div>
-            <div class="stats">Tendencia Cardmarket<br>Desde: ${eur(p?.low)}<br>Media 7d: ${eur(p?.avg7)} · 30d: ${eur(p?.avg30)}</div>
+            ${p?.idProduct ? `<a class="cmlink" href="https://www.cardmarket.com/es/Pokemon/Products?idProduct=${encodeURIComponent(p.idProduct)}" target="_blank" rel="noopener">Ver en Cardmarket ↗</a>` : ''}
           </div>
         </div>
+        <table class="ptable">
+          <tr><td>Desde</td><td>${eur(p?.low)}</td></tr>
+          <tr class="main"><td>Tendencia de precio</td><td>${eur(p?.trend)}</td></tr>
+          <tr><td>Precio medio de venta</td><td>${eur(p?.avg)}</td></tr>
+          <tr><td>Media 30 días</td><td>${eur(p?.avg30)}</td></tr>
+          <tr><td>Media 7 días</td><td>${eur(p?.avg7)}</td></tr>
+          <tr><td>Media 1 día</td><td>${eur(p?.avg1)}</td></tr>
+        </table>
+        <p class="stats">Variante elegida (toca otra para cambiar). Actualizado: ${p?.updated ? new Date(p.updated).toLocaleDateString('es-ES') : '—'}</p>
         <div class="vlist">${variants.map(v => `<button class="vopt ${v.variantId === sel ? 'sel' : ''}" data-v="${esc(v.variantId)}"><span>${esc(variantLabel(v) || 'normal')}</span><b>${eur(priceOf(card, v.variantId)?.value)}</b></button>`).join('')}</div>
         <button class="primary" id="addBtn">Añadir a mi colección</button>
-        <p class="msg">Los precios son orientativos (Cardmarket, vía TCGdex).</p>`;
+        <p class="msg">Precios de Cardmarket en EUR, vía TCGdex. Son los de la carta en cualquier estado y vendedor, no por estado concreto. El valor de tu colección usa la <b>Tendencia</b>.</p>`;
       document.querySelectorAll('.vopt').forEach(b => b.onclick = () => { sel = b.dataset.v; draw(); });
       $('addBtn').onclick = () => {
         const v = variants.find(x => x.variantId === sel);
