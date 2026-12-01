@@ -61,3 +61,16 @@ h2{font-size:18px;margin:0 0 4px}h3{font-size:14px;color:var(--mut);margin:14px 
 .valRow{display:block;margin-top:10px;font-size:13px;color:var(--mut)}.valRow select{width:100%;margin-top:4px}
 
 .foot{text-align:center;color:var(--mut);font-size:12px;padding:16px 12px 24px}.foot button{display:block;margin:8px auto 0;padding:8px 12px;border-radius:10px;border:1px solid var(--bd);background:transparent;color:var(--fg)}
+
+.form label{display:block;margin-top:10px;font-size:13px;color:var(--mut)}
+.form input,.form select{width:100%;margin-top:4px;padding:10px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--fg);font-size:16px}
+.ghost{width:100%;margin-top:10px;padding:10px;border-radius:10px;border:1px solid var(--bd);background:transparent;color:var(--acc)}
+.danger{width:100%;padding:10px}
+.sec{font-size:15px;margin:16px 0 0;color:var(--fg)}.secHead{display:flex;justify-content:space-between;align-items:center}.secHead button{margin-top:12px;padding:8px 12px;border-radius:10px;border:0;background:var(--acc);color:#111;font-weight:600}
+.prodPrev{max-width:140px;border-radius:8px;margin-top:8px}
+#summary .pl{font-size:14px;margin-top:4px}
+
+.collcard{padding:8px}.collcard .nm,.collcard img,.collcard .sub,.collcard .pr{cursor:pointer}
+.badge{background:var(--acc);color:#111;border-radius:8px;padding:0 6px;font-size:11px;font-weight:700}
+.collcard .pr{text-align:left}.pl.sep{border-top:1px solid var(--bd);margin-top:5px;padding-top:5px}.pl.tot{border-top:1px solid var(--bd);margin-top:5px;padding-top:5px;font-size:13px}.pl.tot b{color:var(--acc)}
+.collcard .qty{margin-top:8px}

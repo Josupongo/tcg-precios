@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v7';
+const APP_VERSION = 'v9';
 // Datos: API pública TCGdex (https://tcgdex.dev). Precios de Cardmarket en EUR.
 const API = 'https://api.tcgdex.net/v2';
 const PAGE_SIZE = 24;
@@ -12,7 +12,22 @@ const LANGS = { es: 'ES', en: 'EN', ja: 'JA' };
 // ---------- Almacenamiento ----------
 let coll = [];
 try { coll = JSON.parse(localStorage.getItem(STORE_KEY)) || []; } catch { coll = []; }
-const save = () => localStorage.setItem(STORE_KEY, JSON.stringify(coll));
+const PROD_KEY = 'tcg-products-v1';
+let prods = [];
+try { prods = JSON.parse(localStorage.getItem(PROD_KEY)) || []; } catch { prods = []; }
+const save = () => {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(coll));
+    localStorage.setItem(PROD_KEY, JSON.stringify(prods));
+  } catch { alert('No hay espacio para guardar. Pulsa Exportar para tener una copia y quita fotos de productos.'); }
+};
+const today = () => new Date().toISOString().slice(0, 10);
+const parseNum = t => { const n = parseFloat(String(t ?? '').replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : null; };
+const unitCost = it => (it.costQty > 0 ? it.costTotal / it.costQty : null);
+const profitOf = (it, unitVal) => (it.costQty > 0 && unitVal != null ? unitVal * it.costQty - it.costTotal : null);
+const plHtml = v => (v == null ? '' : `<span class="${v > 0 ? 'up' : v < 0 ? 'down' : 'flat'}">${v > 0 ? '+' : v < 0 ? '−' : ''}${eur(Math.abs(v))}</span>`);
+const numStr = n => String(Math.round(n * 100) / 100).replace('.', ',');
+const PROD_TYPES = ['ETB (Caja de Entrenador Élite)', 'Colección Ultra Premium', 'Blister', 'Sobre', 'Display (caja de sobres)', 'Booster Bundle', 'Lata (Tin)', 'Colección especial / Box', 'Mazo', 'Otro'];
 
 // ---------- API ----------
 async function api(path) {
@@ -214,6 +229,7 @@ async function openCard(id, lang) {
       ? card.variants_detailed
       : [{ variantId: 'default', type: 'normal' }];
     let sel = variants[0].variantId;
+    const form = { qty: '1', cost: '', date: today() };
     const draw = () => {
       const p = priceOf(card, sel);
       $('sheetContent').innerHTML = `
@@ -236,20 +252,37 @@ async function openCard(id, lang) {
         </table>
         <p class="stats">Variante elegida (toca otra para cambiar). Actualizado: ${p?.updated ? new Date(p.updated).toLocaleDateString('es-ES') : '—'}</p>
         <div class="vlist">${variants.map(v => `<button class="vopt ${v.variantId === sel ? 'sel' : ''}" data-v="${esc(v.variantId)}"><span>${esc(variantLabel(v) || 'normal')}</span><b>${eur(priceOf(card, v.variantId)?.sugg)}</b></button>`).join('')}</div>
+        <div class="form">
+          <label>Cantidad<input id="buyQty" type="number" min="1" inputmode="numeric" value="${esc(form.qty)}"></label>
+          <label>Precio pagado por carta (€) · opcional<input id="buyCost" type="text" inputmode="decimal" placeholder="ej. 35,00" value="${esc(form.cost)}"></label>
+          <label>Fecha de compra<input id="buyDate" type="date" value="${esc(form.date)}"></label>
+          ${p?.sugg != null ? `<button type="button" class="ghost" id="useSugg">Usar precio sugerido (${eur(p.sugg)})</button>` : ''}
+        </div>
         <button class="primary" id="addBtn">Añadir a mi colección</button>
         <p class="msg">Precios de Cardmarket en EUR, vía TCGdex, sin distinguir estado ni vendedor. El <b>sugerido</b> es una media ponderada de las ventas medias de 1, 7 y 30 días (más peso a 7 días). Es una estimación, no el precio de una venta concreta.</p>`;
       document.querySelectorAll('.vopt').forEach(b => b.onclick = () => { sel = b.dataset.v; draw(); });
+      for (const [id, k] of [['buyQty', 'qty'], ['buyCost', 'cost'], ['buyDate', 'date']]) {
+        $(id).oninput = $(id).onchange = () => { form[k] = $(id).value; };
+      }
+      if ($('useSugg')) $('useSugg').onclick = () => { form.cost = numStr(p.sugg); $('buyCost').value = form.cost; };
       $('addBtn').onclick = () => {
         const v = variants.find(x => x.variantId === sel);
         const key = `${lang}:${card.id}:${sel}`;
         const p2 = priceOf(card, sel);
-        const ex = coll.find(x => x.key === key);
-        if (ex) ex.qty++;
-        else coll.push({
-          key, id: card.id, lang, variantId: sel, variant: variantLabel(v) || 'normal', qty: 1,
-          name: card.name, set: card.set?.name || '', image: cardImage(card),
-          price: p2?.value ?? null, prevPrice: null, sugg: p2?.sugg ?? null, prevSugg: null, updated: Date.now(), history: p2?.value != null ? [[Date.now(), p2.value]] : []
-        });
+        const qty = Math.max(1, parseInt(form.qty, 10) || 1), cost = parseNum(form.cost), date = form.date || today();
+        let it = coll.find(x => x.key === key);
+        if (it) it.qty += qty;
+        else {
+          it = {
+            key, id: card.id, lang, variantId: sel, variant: variantLabel(v) || 'normal', qty,
+            name: card.name, set: card.set?.name || '', image: cardImage(card),
+            price: p2?.value ?? null, prevPrice: null, low: p2?.low ?? null, trend: p2?.trend ?? null, sugg: p2?.sugg ?? null, prevSugg: null, updated: Date.now(),
+            history: p2?.value != null ? [[Date.now(), p2.value]] : [], costTotal: 0, costQty: 0, buys: []
+          };
+          coll.push(it);
+        }
+        if (cost != null) { it.costTotal = (it.costTotal || 0) + cost * qty; it.costQty = (it.costQty || 0) + qty; }
+        (it.buys = it.buys || []).push({ date, qty, cost });
         save(); renderTotals();
         $('addBtn').textContent = 'Añadida ✓';
       };
@@ -271,7 +304,7 @@ try { totalHist = JSON.parse(localStorage.getItem(TOTAL_KEY)) || []; } catch { t
 let valMode = localStorage.getItem('tcg-valmode') || 'sugg'; // 'sugg' | 'trend'
 const cur = c => (valMode === 'sugg' ? (c.sugg ?? c.price) : c.price);
 const prv = c => (valMode === 'sugg' ? c.prevSugg : c.prevPrice);
-function collTotal() { return coll.reduce((a, c) => a + (cur(c) ?? 0) * c.qty, 0); }
+function collTotal() { return coll.reduce((a, c) => a + (cur(c) ?? 0) * c.qty, 0) + prods.reduce((a, p) => a + (p.value ?? 0) * p.qty, 0); }
 function pushTotalHistory() {
   const now = Date.now(), t = Math.round(collTotal() * 100) / 100;
   const last = totalHist[totalHist.length - 1];
@@ -308,6 +341,15 @@ function openTotalChart() {
   openSheet(`<h2>Evolución de mi colección</h2>${lineChart(totalHist.map(p => [dayLabel(p[0]), p[1]]))}
     <p class="msg">Un punto por día en que abres la app.</p>`);
 }
+function purchaseHtml(c) {
+  const u = unitCost(c), pl = profitOf(c, cur(c));
+  return `<div class="sugbox"><div class="stats">Mi compra · ${c.qty} ud.</div>
+    <div class="form"><label>Precio medio pagado por carta (€)<input id="ecCost" type="text" inputmode="decimal" value="${u != null ? numStr(u) : ''}" placeholder="vacío = sin registrar"></label></div>
+    ${pl != null ? `<div class="stats">Beneficio / pérdida actual: ${plHtml(pl)}</div>` : ''}
+    ${(c.buys || []).length ? `<div class="stats">Registro de compras:<br>${c.buys.map(b => `${esc(b.date)} · ${esc(b.qty)} ud · ${b.cost != null ? eur(b.cost) : 'sin precio'}`).join('<br>')}</div>` : ''}
+    <button class="primary" id="ecSave">Guardar precio pagado</button>
+    <button class="danger" id="ecDel" style="margin-top:8px">Quitar de mi colección</button></div>`;
+}
 async function openCardChart(c) {
   openSheet(`<h2>${esc(c.name)}</h2><p class="stats">${esc(c.set)} · ${LANGS[c.lang]} · ${esc(c.variant)}</p><p class="msg">Cargando…</p>`);
   let own = lineChart((c.history || []).map(p => [dayLabel(p[0]), p[1]]));
@@ -321,8 +363,17 @@ async function openCardChart(c) {
     }
   } catch {}
   $('sheetContent').innerHTML = `<h2>${esc(c.name)}</h2><p class="stats">${esc(c.set)} · ${LANGS[c.lang]} · ${esc(c.variant)}</p>
+    ${purchaseHtml(c)}
     <h3>Últimos 30 días (medias Cardmarket)</h3>${market}
     <h3>Mi historial</h3>${own}`;
+  $('ecSave').onclick = () => {
+    const v = parseNum($('ecCost').value);
+    if (v == null) { c.costQty = 0; c.costTotal = 0; } else { c.costQty = c.qty; c.costTotal = v * c.qty; }
+    save(); renderColl(); $('ecSave').textContent = 'Guardado ✓';
+  };
+  $('ecDel').onclick = () => {
+    if (confirm('¿Quitar esta carta de tu colección?')) { coll = coll.filter(x => x !== c); save(); renderColl(); $('sheet').hidden = true; }
+  };
 }
 
 // ---------- Colección ----------
@@ -338,33 +389,158 @@ function renderTotals() {
     if (prv(c) != null) anyPrev = true;
     prev += (prv(c) ?? cur(c) ?? 0) * c.qty;
   }
-  $('totalValue').textContent = eur(tot);
-  $('totalDelta').innerHTML = anyPrev && tot !== prev ? deltaHtml(tot, prev) + ' desde la última actualización' : '';
-  $('collCount').textContent = coll.length ? `(${coll.reduce((a, c) => a + c.qty, 0)})` : '';
+  $('totalValue').textContent = eur(tot + prodTotal());
+  $('totalDelta').innerHTML = anyPrev && tot !== prev ? deltaHtml(tot, prev) + ' (cartas) desde la última actualización' : '';
+  const n = coll.reduce((a, c) => a + c.qty, 0) + prods.reduce((a, p) => a + p.qty, 0);
+  $('collCount').textContent = n ? `(${n})` : '';
+}
+function renderSummary() {
+  let invested = 0, valueBought = 0;
+  for (const c of coll) if (c.costQty > 0) { invested += c.costTotal; valueBought += (cur(c) ?? 0) * c.costQty; }
+  for (const p of prods) if (p.costQty > 0) { invested += p.costTotal; valueBought += (p.value ?? 0) * p.costQty; }
+  if (!invested) { $('summary').innerHTML = ''; return; }
+  const pl = valueBought - invested, pct = (pl / invested) * 100;
+  $('summary').innerHTML = `<div class="sugbox"><div class="stats">Lo que has invertido (solo lo que tiene precio pagado)</div>
+    <div class="pl"><span>Invertido</span><b>${eur(invested)}</b></div>
+    <div class="pl"><span>Valor actual de eso</span><b>${eur(valueBought)}</b></div>
+    <div class="pl"><span>Beneficio / pérdida</span><b>${plHtml(pl)} (${pct > 0 ? '+' : ''}${pct.toFixed(1)}%)</b></div></div>`;
+}
+const costLine = (it, unitVal) => (it.costQty > 0 ? `<br><small>Pagado ${eur(unitCost(it))} c/u · ${plHtml(profitOf(it, unitVal))}</small>` : '');
+function shrinkQty(it, delta) {
+  const avg = unitCost(it);
+  it.qty += delta;
+  if (it.qty > 0 && it.costQty > it.qty) { it.costQty = it.qty; it.costTotal = avg * it.qty; }
 }
 function renderColl() {
   renderTotals();
+  renderSummary();
   const box = $('collList');
-  if (!coll.length) { box.innerHTML = '<p class="msg">Aún no tienes cartas. Búscalas y añádelas.</p>'; return; }
+  box.className = 'grid';
+  if (!coll.length) { box.className = ''; box.innerHTML = '<p class="msg">Aún no tienes cartas. Búscalas y añádelas.</p>'; }
+  else {
+    box.innerHTML = '';
+    for (const c of [...coll].sort((a, b) => (cur(b) ?? 0) * b.qty - (cur(a) ?? 0) * a.qty)) {
+      const el = document.createElement('div');
+      el.className = 'card collcard';
+      const pl = profitOf(c, cur(c));
+      const pct = pl != null && c.costTotal ? (pl / c.costTotal) * 100 : null;
+      const d = cur(c) != null && prv(c) != null && cur(c) !== prv(c) ? ((cur(c) - prv(c)) / prv(c)) * 100 : null;
+      const costBlock = c.costQty > 0
+        ? `<div class="pl sep"><span>Pagado</span><b>${eur(unitCost(c))}</b></div>
+           <div class="pl"><span>Beneficio${c.costQty < c.qty ? ` (${c.costQty} ud)` : ''}</span><b>${plHtml(pl)}</b></div>
+           <div class="pl"><span>Rentabilidad</span><b>${pct == null ? '—' : `<span class="${pct > 0 ? 'up' : pct < 0 ? 'down' : 'flat'}">${pct > 0 ? '+' : ''}${pct.toFixed(1)}%</span>`}</b></div>`
+        : '<div class="pl sep"><span>Sin precio pagado · toca para añadirlo</span></div>';
+      el.innerHTML = `${c.image ? `<img loading="lazy" src="${esc(c.image)}" alt="">` : '<div class="noimg">Sin imagen</div>'}
+        <div class="nm">${esc(c.name)} <span class="badge">×${c.qty}</span></div>
+        <div class="sub">${esc(c.set)} · ${LANGS[c.lang]} · ${esc(c.variant)}</div>
+        <div class="pr">
+          <div class="pl"><span>Desde</span><b>${eur(c.low)}</b></div>
+          <div class="pl"><span>Tendencia</span><b>${eur(c.trend ?? c.price)}</b></div>
+          <div class="pl sg"><span>Sugerido</span><b>${eur(c.sugg ?? c.price)}</b></div>
+          ${d != null ? `<div class="pl"><span>Cambio</span><b><span class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${Math.abs(d).toFixed(1)}%</span></b></div>` : ''}
+          ${costBlock}
+          <div class="pl tot"><span>Total</span><b>${eur((cur(c) ?? 0) * c.qty)}</b></div>
+        </div>
+        <div class="qty" style="justify-content:center"><button data-a="-">−</button><span>${c.qty}</span><button data-a="+">+</button></div>`;
+      const open = () => openCardChart(c);
+      el.querySelector('.nm').onclick = open;
+      const im = el.querySelector('img, .noimg'); if (im) im.onclick = open;
+      el.querySelector('.sub').onclick = open;
+      el.querySelector('.pr').onclick = open;
+      el.querySelectorAll('.qty button').forEach(b => b.onclick = () => {
+        shrinkQty(c, b.dataset.a === '+' ? 1 : -1);
+        if (c.qty <= 0) coll = coll.filter(x => x !== c);
+        save(); renderColl();
+      });
+      box.appendChild(el);
+    }
+  }
+  renderProds();
+}
+
+// ---------- Productos sellados (ETB, blisters…) ----------
+const prodTotal = () => prods.reduce((a, p) => a + (p.value ?? 0) * p.qty, 0);
+function renderProds() {
+  const box = $('prodList');
+  if (!prods.length) { box.innerHTML = '<p class="msg">Sin productos. Pulsa "+ Producto" para añadir un ETB, blister, etc.</p>'; return; }
   box.innerHTML = '';
-  for (const c of [...coll].sort((a, b) => (cur(b) ?? 0) * b.qty - (cur(a) ?? 0) * a.qty)) {
+  for (const p of prods) {
     const row = document.createElement('div');
     row.className = 'row';
-    row.innerHTML = `${c.image ? `<img loading="lazy" src="${esc(c.image)}" alt="">` : '<div class="noimg">—</div>'}
-      <div class="info"><b>${esc(c.name)}</b><small>${esc(c.set)} · ${LANGS[c.lang]} · ${esc(c.variant)}</small><br>
-        <small>${eur(cur(c))} c/u · ${deltaHtml(cur(c), prv(c))}</small></div>
-      <div class="right"><b>${eur((cur(c) ?? 0) * c.qty)}</b>
-        <div class="qty"><button data-a="-">−</button><span>${c.qty}</span><button data-a="+">+</button></div></div>`;
-    row.querySelector('.info').onclick = () => openCardChart(c);
-    const im = row.querySelector('img'); if (im) im.onclick = () => openCardChart(c);
+    row.innerHTML = `${p.photo ? `<img src="${esc(p.photo)}" alt="">` : '<div class="noimg">📦</div>'}
+      <div class="info"><b>${esc(p.name)}</b><small>${esc(p.type)} · ${esc(p.lang)}</small><br>
+        <small>${p.value != null ? `${eur(p.value)} c/u (valor puesto por ti)` : 'Sin valor actual: toca para ponerlo'}</small>${costLine(p, p.value)}</div>
+      <div class="right"><b>${eur((p.value ?? 0) * p.qty)}</b>
+        <div class="qty"><button data-a="-">−</button><span>${p.qty}</span><button data-a="+">+</button></div></div>`;
+    row.querySelector('.info').onclick = () => openProduct(p);
+    const im = row.querySelector('img'); if (im) im.onclick = () => openProduct(p);
     row.querySelectorAll('.qty button').forEach(b => b.onclick = () => {
-      c.qty += b.dataset.a === '+' ? 1 : -1;
-      if (c.qty <= 0) coll = coll.filter(x => x !== c);
+      shrinkQty(p, b.dataset.a === '+' ? 1 : -1);
+      if (p.qty <= 0) prods = prods.filter(x => x !== p);
       save(); renderColl();
     });
     box.appendChild(row);
   }
 }
+function resizeImage(file, max = 420) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        res(c.toDataURL('image/jpeg', 0.75));
+      };
+      img.onerror = rej; img.src = r.result;
+    };
+    r.onerror = rej; r.readAsDataURL(file);
+  });
+}
+function openProduct(p) {
+  const isNew = !p;
+  const d = p ? { ...p } : { id: 'p' + Date.now().toString(36), name: '', type: PROD_TYPES[0], lang: 'es', qty: 1, costTotal: 0, costQty: 0, value: null, date: today(), note: '', photo: null, buys: [] };
+  const uc = unitCost(d);
+  const langs = ['es', 'en', 'ja', 'otro'];
+  openSheet(`<h2>${isNew ? 'Nuevo producto' : esc(d.name)}</h2>
+    <div class="form">
+      <label>Nombre<input id="pName" type="text" value="${esc(d.name)}" placeholder="ej. ETB Fuegos Embrasados"></label>
+      <label>Tipo<select id="pType">${PROD_TYPES.map(t => `<option ${t === d.type ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+      <label>Idioma<select id="pLang">${langs.map(l => `<option ${l === d.lang ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>Cantidad<input id="pQty" type="number" min="1" inputmode="numeric" value="${d.qty}"></label>
+      <label>Precio pagado por unidad (€)<input id="pCost" type="text" inputmode="decimal" value="${uc != null ? numStr(uc) : ''}" placeholder="ej. 54,99"></label>
+      <label>Valor actual por unidad (€) · lo pones tú<input id="pValue" type="text" inputmode="decimal" value="${d.value != null ? numStr(d.value) : ''}" placeholder="ej. 70"></label>
+      <label>Fecha de compra<input id="pDate" type="date" value="${esc(d.date || today())}"></label>
+      <label>Notas<input id="pNote" type="text" value="${esc(d.note)}" placeholder="sellado, dónde lo compré…"></label>
+      <label>Foto<input id="pPhoto" type="file" accept="image/*"></label>
+      <img id="pPrev" class="prodPrev" ${d.photo ? `src="${esc(d.photo)}"` : 'hidden'} alt="">
+    </div>
+    <button type="button" class="ghost" id="pCm">Buscar precio en Cardmarket ↗</button>
+    <button class="primary" id="pSave">Guardar</button>
+    ${isNew ? '' : '<button class="danger" id="pDel" style="margin-top:8px">Eliminar producto</button>'}
+    <p class="msg">Los productos sellados no tienen precio automático: el valor actual lo actualizas tú a mano, mirando Cardmarket.</p>`);
+  $('pPhoto').onchange = async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try { d.photo = await resizeImage(f); $('pPrev').src = d.photo; $('pPrev').hidden = false; } catch { alert('No se pudo leer la foto.'); }
+  };
+  $('pCm').onclick = () => window.open(`https://www.cardmarket.com/es/Pokemon/Products/Search?searchString=${encodeURIComponent($('pName').value.trim())}`, '_blank', 'noopener');
+  $('pSave').onclick = () => {
+    const name = $('pName').value.trim();
+    if (!name) { alert('Ponle un nombre al producto.'); return; }
+    const qty = Math.max(1, parseInt($('pQty').value, 10) || 1), cost = parseNum($('pCost').value), val = parseNum($('pValue').value);
+    Object.assign(d, { name, type: $('pType').value, lang: $('pLang').value, qty, value: val, date: $('pDate').value || today(), note: $('pNote').value.trim() });
+    if (cost == null) { d.costQty = 0; d.costTotal = 0; } else { d.costQty = qty; d.costTotal = cost * qty; }
+    if (isNew) prods.push(d); else Object.assign(p, d);
+    save(); renderColl(); $('sheet').hidden = true;
+  };
+  if (!isNew) $('pDel').onclick = () => {
+    if (confirm('¿Eliminar este producto?')) { prods = prods.filter(x => x !== p); save(); renderColl(); $('sheet').hidden = true; }
+  };
+}
+$('addProdBtn').onclick = () => openProduct(null);
 
 // ---------- Actualización de precios (al abrir la app) ----------
 let refreshing = false;
@@ -388,6 +564,8 @@ async function refreshPrices() {
           if (p.value !== c.price) c.prevPrice = c.price;
           if (p.sugg != null && p.sugg !== c.sugg) c.prevSugg = c.sugg ?? null;
           c.price = p.value;
+          c.low = p.low ?? null;
+          c.trend = p.trend ?? null;
           c.sugg = p.sugg;
           c.updated = Date.now();
           c.history = [...(c.history || []), [Date.now(), p.value]].slice(-60);
@@ -409,7 +587,7 @@ $('chartBtn').onclick = openTotalChart;
 
 // ---------- Exportar / importar (copia y paso entre dispositivos) ----------
 $('exportBtn').onclick = () => {
-  const blob = new Blob([JSON.stringify(coll, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ app: 'tcg-precios', version: 2, cards: coll, products: prods }, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'coleccion-tcg.json';
@@ -420,12 +598,14 @@ $('importFile').onchange = async e => {
   const f = e.target.files[0];
   if (!f) return;
   try {
-    const data = JSON.parse(await f.text());
-    if (!Array.isArray(data) || data.some(x => !x.key || !x.id || !x.lang)) throw new Error();
-    for (const it of data) {
+    const raw = JSON.parse(await f.text());
+    const cards = Array.isArray(raw) ? raw : raw.cards, products = Array.isArray(raw) ? [] : (raw.products || []);
+    if (!Array.isArray(cards) || cards.some(x => !x.key || !x.id || !x.lang) || products.some(x => !x.id || !x.name)) throw new Error();
+    for (const it of cards) {
       const ex = coll.find(x => x.key === it.key);
       if (ex) ex.qty = Math.max(ex.qty, it.qty); else coll.push(it);
     }
+    for (const it of products) if (!prods.find(x => x.id === it.id)) prods.push(it);
     save(); renderColl();
     $('refreshMsg').textContent = 'Colección importada.';
   } catch { $('refreshMsg').textContent = 'Archivo no válido.'; }
@@ -455,4 +635,4 @@ $('updateAppBtn').onclick = async () => {
   } catch {}
   location.reload();
 };
-if (coll.length) { showTab('coll'); refreshPrices(); }
+if (coll.length || prods.length) { showTab('coll'); refreshPrices(); }
