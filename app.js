@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v10';
+const APP_VERSION = 'v11';
 // Datos: API pública TCGdex (https://tcgdex.dev). Precios de Cardmarket en EUR.
 const API = 'https://api.tcgdex.net/v2';
 const PAGE_SIZE = 24;
@@ -351,6 +351,7 @@ function purchaseHtml(c) {
     ${pl != null ? `<div class="stats">Beneficio / pérdida actual: ${plHtml(pl)}</div>` : ''}
     ${(c.buys || []).length ? `<div class="stats">Registro de compras:<br>${c.buys.map(b => `${esc(b.date)} · ${esc(b.qty)} ud · ${b.cost != null ? eur(b.cost) : 'sin precio'}`).join('<br>')}</div>` : ''}
     <button class="primary" id="ecSave">Guardar precio pagado</button>
+    <button class="ghost" id="ecSell">Vender en Wallapop</button>
     <button class="danger" id="ecDel" style="margin-top:8px">Quitar de mi colección</button></div>`;
 }
 async function openCardChart(c) {
@@ -374,9 +375,72 @@ async function openCardChart(c) {
     if (v == null) { c.costQty = 0; c.costTotal = 0; } else { c.costQty = c.qty; c.costTotal = v * c.qty; }
     save(); renderColl(); $('ecSave').textContent = 'Guardado ✓';
   };
+  $('ecSell').onclick = () => openSell(c, 'card');
   $('ecDel').onclick = () => {
     if (confirm('¿Quitar esta carta de tu colección?')) { coll = coll.filter(x => x !== c); save(); renderColl(); $('sheet').hidden = true; }
   };
+}
+
+
+// ---------- Vender en Wallapop (prepara el anuncio; tú subes fotos y publicas) ----------
+const COND_CARD = ['Near Mint (NM)', 'Excelente (EX)', 'Buena (GD)', 'Poco jugada (LP)', 'Jugada (PL)', 'Mala (PO)'];
+const COND_PROD = ['Nuevo, sellado', 'Abierto', 'Sellado con daños leves en la caja'];
+const LANG_NAME = { es: 'Español', en: 'Inglés', ja: 'Japonés', otro: '' };
+const WALLA_MARGINS = [0, 5, 10, 15, 20, 25, 30, 35, 40, 50];
+async function copyText(text, btn) {
+  const old = btn.textContent;
+  try { await navigator.clipboard.writeText(text); }
+  catch {
+    const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select();
+    try { document.execCommand('copy'); } catch {} t.remove();
+  }
+  btn.textContent = '✓ Copiado';
+  setTimeout(() => { btn.textContent = old; }, 1500);
+}
+function openSell(it, kind) {
+  const isCard = kind === 'card';
+  const base = isCard ? (it.sugg ?? it.price) : it.value;
+  const conds = isCard ? COND_CARD : COND_PROD;
+  const st = { cond: conds[0], margin: 25 }; // siempre +25 % por defecto; se puede cambiar en cada anuncio
+  const num = isCard ? String(it.id).split('-').pop() : '';
+  const calcPrice = () => (base != null ? Math.max(0.5, Math.round(base * (1 + st.margin / 100) * 2) / 2) : null);
+  const mkTitle = () => (isCard
+    ? `${it.name} ${num} ${it.set} Pokémon TCG ${LANGS[it.lang]}`
+    : `${it.name} Pokémon TCG ${LANG_NAME[it.lang] || ''}`.trim());
+  const mkDesc = () => (isCard
+    ? [`Carta Pokémon TCG: ${it.name}`, `Colección: ${it.set}`, `Número: ${num}`, `Idioma: ${LANG_NAME[it.lang]}`, `Variante: ${it.variant}`, `Estado: ${st.cond}`,
+        it.qty > 1 ? `Unidades disponibles: ${it.qty}` : null, 'Precio negociable.', 'Envío bien protegido.']
+    : [`Producto Pokémon TCG: ${it.name}`, `Tipo: ${it.type}`, it.lang && it.lang !== 'otro' ? `Idioma: ${LANG_NAME[it.lang]}` : null, `Estado: ${st.cond}`,
+        it.qty > 1 ? `Unidades disponibles: ${it.qty}` : null, it.note || null, 'Precio negociable.', 'Envío bien protegido.']
+  ).filter(Boolean).join('\n');
+  openSheet(`<h2>Vender en Wallapop</h2>
+    <p class="stats">Wallapop no deja publicar desde otra app. Aquí tienes el anuncio preparado: copias cada campo, subes tus fotos reales y publicas.</p>
+    <div class="form">
+      <label>Estado<select id="wCond">${conds.map(c => `<option>${esc(c)}</option>`).join('')}</select></label>
+      <label>Margen de negociación sobre el ${isCard ? 'precio sugerido' : 'valor que pusiste'}<select id="wMargin">${WALLA_MARGINS.map(m => `<option value="${m}" ${m === st.margin ? 'selected' : ''}>+${m}%</option>`).join('')}</select></label>
+      <div class="stats" id="wBase"></div>
+      <label>Precio del anuncio (€)<input id="wPrice" type="text" inputmode="decimal"></label>
+      <label>Título <span id="wTLen" class="stats"></span><input id="wTitle" type="text"></label>
+      <label>Descripción<textarea id="wDesc" rows="9"></textarea></label>
+    </div>
+    <div class="copyrow"><button class="ghost" id="wCopyT">Copiar título</button><button class="ghost" id="wCopyD">Copiar descripción</button><button class="ghost" id="wCopyP">Copiar precio</button></div>
+    <button class="primary" id="wOpen">Abrir Wallapop (subir artículo) ↗</button>
+    <p class="msg">Sube fotos reales de tu carta, no las de internet. Cambiar el estado vuelve a generar el título y la descripción. El enlace de Wallapop puede abrirse en el navegador en vez de en su app.</p>`);
+  const fill = (what) => {
+    const pr = calcPrice();
+    $('wBase').textContent = base != null ? `Base: ${eur(base)} + ${st.margin}% = ${eur(pr)}` : 'Sin precio base: escribe tú el precio.';
+    if (what.price) $('wPrice').value = pr != null ? numStr(pr) : '';
+    if (what.text) { $('wTitle').value = mkTitle(); $('wDesc').value = mkDesc(); }
+    $('wTLen').textContent = `(${$('wTitle').value.length} caracteres)`;
+  };
+  fill({ price: true, text: true });
+  $('wCond').onchange = () => { st.cond = $('wCond').value; fill({ text: true }); };
+  $('wMargin').onchange = () => { st.margin = parseInt($('wMargin').value, 10); fill({ price: true }); };
+  $('wTitle').oninput = () => { $('wTLen').textContent = `(${$('wTitle').value.length} caracteres)`; };
+  $('wCopyT').onclick = e => copyText($('wTitle').value, e.target);
+  $('wCopyD').onclick = e => copyText($('wDesc').value, e.target);
+  $('wCopyP').onclick = e => copyText($('wPrice').value, e.target);
+  $('wOpen').onclick = () => window.open('https://es.wallapop.com/app/catalog/upload', '_blank', 'noopener');
 }
 
 // ---------- Colección ----------
@@ -521,7 +585,7 @@ function openProduct(p) {
     </div>
     <button type="button" class="ghost" id="pCm">Buscar precio en Cardmarket ↗</button>
     <button class="primary" id="pSave">Guardar</button>
-    ${isNew ? '' : '<button class="danger" id="pDel" style="margin-top:8px">Eliminar producto</button>'}
+    ${isNew ? '' : '<button class="ghost" id="pSell">Vender en Wallapop</button><button class="danger" id="pDel" style="margin-top:8px">Eliminar producto</button>'}
     <p class="msg">Los productos sellados no tienen precio automático: el valor actual lo actualizas tú a mano, mirando Cardmarket.</p>`);
   $('pPhoto').onchange = async e => {
     const f = e.target.files[0];
@@ -538,6 +602,7 @@ function openProduct(p) {
     if (isNew) prods.push(d); else Object.assign(p, d);
     save(); renderColl(); $('sheet').hidden = true;
   };
+  if (!isNew) $('pSell').onclick = () => openSell(p, 'prod');
   if (!isNew) $('pDel').onclick = () => {
     if (confirm('¿Eliminar este producto?')) { prods = prods.filter(x => x !== p); save(); renderColl(); $('sheet').hidden = true; }
   };

@@ -74,3 +74,6 @@ h2{font-size:18px;margin:0 0 4px}h3{font-size:14px;color:var(--mut);margin:14px 
 .badge{background:var(--acc);color:#111;border-radius:8px;padding:0 6px;font-size:11px;font-weight:700}
 .collcard .pr{text-align:left}.pl.sep{border-top:1px solid var(--bd);margin-top:5px;padding-top:5px}.pl.tot{border-top:1px solid var(--bd);margin-top:5px;padding-top:5px;font-size:13px}.pl.tot b{color:var(--acc)}
 .collcard .qty{margin-top:8px}
+
+.form textarea{width:100%;margin-top:4px;padding:10px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--fg);font:16px/1.4 inherit;resize:vertical}
+.copyrow{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px}.copyrow .ghost{margin-top:0;padding:8px 4px;font-size:13px}
