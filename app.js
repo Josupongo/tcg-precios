@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v22';
+const APP_VERSION = 'v23';
 // Datos: API pública TCGdex (https://tcgdex.dev). Precios de Cardmarket en EUR.
 const API = 'https://api.tcgdex.net/v2';
 const PAGE_SIZE = 24;

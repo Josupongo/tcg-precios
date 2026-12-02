@@ -18,7 +18,7 @@ Datos que trata la app hoy: email, contraseña (cifrada por Supabase), colecció
 - 🟡 Política de privacidad: `privacidad.html` (borrador con campos `[COMPLETAR]`). ⚖️
 - 🟡 Términos de uso: `terminos.html` (borrador). ⚖️
 - ✅ Casilla obligatoria de aceptación al crear cuenta, con enlaces a ambos textos.
-- ✅ **Exportar** mis datos (botón Exportar en Colección).
+- ✅ **Exportar** mis datos (Colección > Copia de seguridad > Exportar).
 - ✅ **Eliminar mi cuenta y mis datos** (☁ Cuenta). Requiere ejecutar `nube/supabase-borrar-cuenta.sql` en Supabase una vez.
 - ⬜ Confirmar que el proyecto de Supabase está en una **región de la UE** (en un proyecto ya creado no se puede cambiar: habría que crear otro y migrar).
 - ⬜ Revisar y aceptar el **acuerdo de encargado de tratamiento (DPA)** de Supabase y sus garantías para transferencias fuera de la UE. ⚖️

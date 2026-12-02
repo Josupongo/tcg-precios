@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="TCG Precios">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="stylesheet" href="style.css?v=22">
+<link rel="stylesheet" href="style.css?v=23">
 <title>TCG Precios</title>
 </head>
 <body>
@@ -51,8 +51,6 @@
       <button id="refreshBtn">Actualizar precios</button>
       <button id="chartBtn">Gráfico</button>
       <button id="accBtn">☁ Cuenta</button>
-      <button id="exportBtn">Exportar</button>
-      <label class="fileBtn">Importar<input id="importFile" type="file" accept="application/json" hidden></label>
     </div>
     <label class="valRow">Valorar con:
       <select id="valMode"><option value="sugg">Precio sugerido (ventas recientes)</option><option value="trend">Tendencia Cardmarket</option></select>
@@ -64,6 +62,14 @@
     <div id="collList"></div>
     <div class="secHead"><h3 class="sec">Productos (ETB, blisters…)</h3><button id="addProdBtn" type="button">+ Producto</button></div>
     <div id="prodList"></div>
+    <details class="backup">
+      <summary>Copia de seguridad</summary>
+      <p class="stats">Guarda tu colección en un archivo, o recupérala desde uno. Con una cuenta iniciada ya se guarda sola en la nube; esto es un extra (y la única copia si usas la app sin cuenta).</p>
+      <div class="toolbar">
+        <button id="exportBtn" type="button">Exportar</button>
+        <label class="fileBtn">Importar<input id="importFile" type="file" accept="application/json" hidden></label>
+      </div>
+    </details>
   </section>
 </main>
 
@@ -78,7 +84,7 @@
   <span>Versión <b id="appVersion"></b> · <a href="privacidad.html">Privacidad</a> · <a href="terminos.html">Términos</a></span>
   <button id="updateAppBtn" type="button">Buscar actualización de la app</button>
 </footer>
-<script src="config.js?v=22"></script>
-<script src="app.js?v=22"></script>
+<script src="config.js?v=23"></script>
+<script src="app.js?v=23"></script>
 </body>
 </html>

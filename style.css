@@ -104,3 +104,5 @@ h2{font-size:18px;margin:0 0 4px}h3{font-size:14px;color:var(--mut);margin:14px 
 
 .foot a{color:var(--mut)}
 .gateBox a,.chk a{color:var(--acc)}
+
+.backup{margin-top:24px;border-top:1px solid var(--bd);padding-top:10px;color:var(--mut)}.backup summary{cursor:pointer;font-size:14px;padding:6px 0}
