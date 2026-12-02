@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v21';
+const APP_VERSION = 'v22';
 // Datos: API pública TCGdex (https://tcgdex.dev). Precios de Cardmarket en EUR.
 const API = 'https://api.tcgdex.net/v2';
 const PAGE_SIZE = 24;
@@ -971,7 +971,12 @@ async function syncNow() {
     setSyncStatus('☁ Hubo cambios a la vez en otro dispositivo. Reintentando más tarde…');
     return false;
   } catch (e) {
-    setSyncStatus(!session ? '☁ Sesión caducada: entra de nuevo en Cuenta' : '☁ Sin conexión con la nube. Tus datos están a salvo en este móvil.');
+    const noNet = e instanceof TypeError;   // fallo de red real
+    setSyncStatus(!session ? '☁ Sesión caducada: entra de nuevo en Cuenta'
+      : noNet ? '☁ Sin conexión con la nube. Tus datos están a salvo en este móvil.'
+      : (e.status === 401 || e.status === 403) ? `☁ La nube rechazó el acceso (${e.message}). Revisa la clave de config.js y las reglas de supabase.sql.`
+      : (e.status === 404 || /schema cache|does not exist/i.test(e.message)) ? '☁ Falta crear la tabla en Supabase: ejecuta nube/supabase.sql (SQL Editor > Run). Tus datos están a salvo en este móvil.'
+      : `☁ Error de la nube: ${e.message}. Tus datos están a salvo en este móvil.`);
     return false;
   } finally {
     syncing = false;
