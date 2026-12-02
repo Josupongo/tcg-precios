@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v14';
+const APP_VERSION = 'v17';
 // Datos: API pública TCGdex (https://tcgdex.dev). Precios de Cardmarket en EUR.
 const API = 'https://api.tcgdex.net/v2';
 const PAGE_SIZE = 24;
@@ -15,11 +15,13 @@ try { coll = JSON.parse(localStorage.getItem(STORE_KEY)) || []; } catch { coll =
 const PROD_KEY = 'tcg-products-v1';
 let prods = [];
 try { prods = JSON.parse(localStorage.getItem(PROD_KEY)) || []; } catch { prods = []; }
+let applyingSync = false;
 const save = () => {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(coll));
     localStorage.setItem(PROD_KEY, JSON.stringify(prods));
   } catch { alert('No hay espacio para guardar. Pulsa Exportar para tener una copia y quita fotos de productos.'); }
+  if (!applyingSync) scheduleSync();
 };
 const today = () => new Date().toISOString().slice(0, 10);
 const parseNum = t => { const n = parseFloat(String(t ?? '').replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : null; };
@@ -59,11 +61,15 @@ function suggestPrice(cm) {
 // Devuelve el precio de una variante (o de la carta si no hay detalle por variante).
 function priceOf(card, variantId) {
   const v = (card.variants_detailed || []).find(x => x.variantId === variantId);
-  const cm = v?.pricing?.cardmarket ?? card.pricing?.cardmarket;
+  const stamped = !!(v?.stamp && v.stamp.length); // una variante con sello NO hereda el precio de la carta normal
+  const cm = v?.pricing?.cardmarket ?? (stamped ? null : card.pricing?.cardmarket);
   if (!cm) return null;
   return { value: cm.trend ?? cm.avg ?? cm.low ?? null, sugg: suggestPrice(cm), low: cm.low, trend: cm.trend, avg: cm.avg, avg1: cm.avg1, avg7: cm.avg7, avg30: cm.avg30, idProduct: v?.thirdParty?.cardmarket ?? cm.idProduct, updated: cm.updated };
 }
-const variantLabel = v => [v.type, v.foil, v.size && v.size !== 'standard' && v.size !== 'estándar' ? v.size : null].filter(Boolean).join(' · ');
+const STAMP_NAMES = { 'player-rewards-program': 'Play! Pokémon', 'regional-championships': 'Campeonato Regional', '30th-anniversary': '30.º aniversario', Personal: 'personalizado' };
+const stampsOf = v => (v.stamp || []).map(x => STAMP_NAMES[x] || String(x).replace(/[-_]/g, ' '));
+const variantLabel = v => [v.type, v.foil, v.size && v.size !== 'standard' && v.size !== 'estándar' ? v.size : null, stampsOf(v).length ? 'Sello: ' + stampsOf(v).join(' + ') : null].filter(Boolean).join(' · ');
+const priceTxt = (card, vid) => { const p = priceOf(card, vid); return p?.sugg != null ? eur(p.sugg) : 'sin precio'; };
 
 // ---------- Navegación ----------
 function showTab(name) {
@@ -86,6 +92,7 @@ const getCard = (lang, id) => {
   return cardCache.get(k);
 };
 
+const setList = {};
 // Desplegable con todas las colecciones del idioma elegido (las más nuevas primero).
 async function loadSets() {
   const lang = $('lang').value;
@@ -93,6 +100,7 @@ async function loadSets() {
   sel.innerHTML = '<option value="">Todas las colecciones</option>';
   try {
     const sets = (await api(`/${lang}/sets`)).reverse();
+    setList[lang] = sets;
     if (lang !== $('lang').value) return;
     for (const st of sets) {
       const o = document.createElement('option');
@@ -262,16 +270,16 @@ function showSetCards() {
 
 // ---------- Añadir a la colección (compartido) ----------
 const cardVariants = card => (card.variants_detailed?.length ? card.variants_detailed : [{ variantId: 'default', type: 'normal' }]);
-function addCardToColl(card, lang, variantId, qty = 1, cost = null, date = today()) {
+function addCardToColl(card, lang, variantId, qty = 1, cost = null, date = today(), manual = null) {
   const variants = cardVariants(card);
   const v = variants.find(x => x.variantId === variantId) || variants[0];
   const key = `${lang}:${card.id}:${v.variantId}`;
   const p2 = priceOf(card, v.variantId);
   let it = coll.find(x => x.key === key);
-  if (it) it.qty += qty;
+  if (it) { it.qty += qty; if (manual != null) it.manual = manual; }
   else {
     it = {
-      key, id: card.id, lang, variantId: v.variantId, variant: variantLabel(v) || 'normal', qty,
+      key, id: card.id, lang, variantId: v.variantId, manual, photo: null, variant: variantLabel(v) || 'normal', qty,
       name: card.name, set: card.set?.name || '', image: cardImage(card),
       price: p2?.value ?? null, prevPrice: null, low: p2?.low ?? null, trend: p2?.trend ?? null, sugg: p2?.sugg ?? null, prevSugg: null, updated: Date.now(),
       history: p2?.value != null ? [[Date.now(), p2.value]] : [], costTotal: 0, costQty: 0, buys: []
@@ -312,7 +320,7 @@ function openVariantPicker(card, lang) {
     $('sheetContent').innerHTML = `<h2>${esc(card.name)}</h2>
       <p class="stats">${esc(card.set?.name)} · ${esc(card.localId)}<br>Elige la variante que quieres añadir.</p>
       <div class="vlist">${vs.map(v => `<div class="vopt"><span>${esc(variantLabel(v) || 'normal')}${owned(v) ? ` <small class="stats">(tienes ×${owned(v)})</small>` : ''}</span>
-        <span><b>${eur(priceOf(card, v.variantId)?.sugg)}</b> <button type="button" class="addv" data-v="${esc(v.variantId)}">+</button></span></div>`).join('')}</div>
+        <span><b>${priceTxt(card, v.variantId)}</b> <button type="button" class="addv" data-v="${esc(v.variantId)}">+</button></span></div>`).join('')}</div>
       <button class="ghost" id="vpMore" type="button">Ver ficha completa (precio pagado, cantidad…)</button>`;
     document.querySelectorAll('.addv').forEach(b => b.onclick = () => {
       addCardToColl(card, lang, b.dataset.v);
@@ -346,7 +354,7 @@ async function openCard(id, lang) {
       ? card.variants_detailed
       : [{ variantId: 'default', type: 'normal' }];
     let sel = variants[0].variantId;
-    const form = { qty: '1', cost: '', date: today() };
+    const form = { qty: '1', cost: '', date: today(), manual: '' };
     const draw = () => {
       const p = priceOf(card, sel);
       $('sheetContent').innerHTML = `
@@ -358,34 +366,36 @@ async function openCard(id, lang) {
             ${p?.idProduct ? `<a class="cmlink" href="https://www.cardmarket.com/es/Pokemon/Products?idProduct=${encodeURIComponent(p.idProduct)}" target="_blank" rel="noopener">Ver en Cardmarket ↗</a>` : ''}
           </div>
         </div>
+        ${(() => { const sv = variants.find(x => x.variantId === sel); return sv?.stamp?.length ? `<p class="stampnote">Variante con sello (${esc(stampsOf(sv).join(' + '))}). No hay foto oficial de esta variante: la imagen es la de la carta sin sello. Puedes añadir tu foto cuando la tengas en tu colección.</p>` : ''; })()}
+        ${p ? '' : '<p class="stampnote">Esta variante no tiene precio automático. Al añadirla puedes escribir tu valor.</p>'}
         ${p?.sugg != null ? suggestBox(p) : ''}
-        <table class="ptable">
+        ${p ? `<table class="ptable">
           <tr><td>Desde (oferta más barata)</td><td>${eur(p?.low)}</td></tr>
           <tr class="main"><td>Tendencia de precio</td><td>${eur(p?.trend)}</td></tr>
           <tr><td>Precio medio de venta</td><td>${eur(p?.avg)}</td></tr>
           <tr><td>Media 30 días</td><td>${eur(p?.avg30)}</td></tr>
           <tr><td>Media 7 días</td><td>${eur(p?.avg7)}</td></tr>
           <tr><td>Media 1 día</td><td>${eur(p?.avg1)}</td></tr>
-        </table>
-        <p class="stats">Variante elegida (toca otra para cambiar). Actualizado: ${p?.updated ? new Date(p.updated).toLocaleDateString('es-ES') : '—'}</p>
-        <div class="vlist">${variants.map(v => `<button class="vopt ${v.variantId === sel ? 'sel' : ''}" data-v="${esc(v.variantId)}"><span>${esc(variantLabel(v) || 'normal')}</span><b>${eur(priceOf(card, v.variantId)?.sugg)}</b></button>`).join('')}</div>
+        </table>` : ''}
+        <p class="stats">Variante elegida (toca otra para cambiar).${p?.updated ? ' Actualizado: ' + new Date(p.updated).toLocaleDateString('es-ES') : ''}</p>
+        <div class="vlist">${variants.map(v => `<button class="vopt ${v.variantId === sel ? 'sel' : ''}" data-v="${esc(v.variantId)}"><span>${esc(variantLabel(v) || 'normal')}</span><b>${priceTxt(card, v.variantId)}</b></button>`).join('')}</div>
         <div class="form">
           <p class="stats">Si salió de un sobre, déjalo vacío (cuenta 0 €). Si quieres, pon lo que te costó el sobre repartido entre sus cartas.</p>
           <label>Cantidad<input id="buyQty" type="number" min="1" inputmode="numeric" value="${esc(form.qty)}"></label>
           <label>Precio pagado por carta (€)<input id="buyCost" type="text" inputmode="decimal" placeholder="vacío = salió de un sobre (0 €)" value="${esc(form.cost)}"></label>
           <label>Fecha de compra<input id="buyDate" type="date" value="${esc(form.date)}"></label>
-          ${p?.sugg != null ? `<button type="button" class="ghost" id="useSugg">Usar precio sugerido (${eur(p.sugg)})</button>` : ''}
+          ${p?.sugg != null ? `<button type="button" class="ghost" id="useSugg">Usar precio sugerido (${eur(p.sugg)})</button>` : `<label>Valor actual por carta (€) · sin precio automático<input id="buyManual" type="text" inputmode="decimal" placeholder="ej. 5" value="${esc(form.manual)}"></label>`}
         </div>
         <button class="primary" id="addBtn">Añadir a mi colección</button>
         <p class="msg">Precios de Cardmarket en EUR, vía TCGdex, sin distinguir estado ni vendedor. El <b>sugerido</b> es una media ponderada de las ventas medias de 1, 7 y 30 días (más peso a 7 días). Es una estimación, no el precio de una venta concreta.</p>`;
       document.querySelectorAll('.vopt').forEach(b => b.onclick = () => { sel = b.dataset.v; draw(); });
-      for (const [id, k] of [['buyQty', 'qty'], ['buyCost', 'cost'], ['buyDate', 'date']]) {
-        $(id).oninput = $(id).onchange = () => { form[k] = $(id).value; };
+      for (const [id, k] of [['buyQty', 'qty'], ['buyCost', 'cost'], ['buyDate', 'date'], ['buyManual', 'manual']]) {
+        if ($(id)) $(id).oninput = $(id).onchange = () => { form[k] = $(id).value; };
       }
       if ($('useSugg')) $('useSugg').onclick = () => { form.cost = numStr(p.sugg); $('buyCost').value = form.cost; };
       $('addBtn').onclick = () => {
         const qty = Math.max(1, parseInt(form.qty, 10) || 1), cost = parseNum(form.cost), date = form.date || today();
-        addCardToColl(card, lang, sel, qty, cost, date);
+        addCardToColl(card, lang, sel, qty, cost, date, parseNum(form.manual));
         $('addBtn').textContent = 'Añadida ✓';
       };
     };
@@ -404,7 +414,7 @@ const TOTAL_KEY = 'tcg-total-history-v1';
 let totalHist = [];
 try { totalHist = JSON.parse(localStorage.getItem(TOTAL_KEY)) || []; } catch { totalHist = []; }
 let valMode = localStorage.getItem('tcg-valmode') || 'sugg'; // 'sugg' | 'trend'
-const cur = c => (valMode === 'sugg' ? (c.sugg ?? c.price) : c.price);
+const cur = c => (valMode === 'sugg' ? (c.sugg ?? c.price) : c.price) ?? c.manual ?? null;
 const prv = c => (valMode === 'sugg' ? c.prevSugg : c.prevPrice);
 function collTotal() { return coll.reduce((a, c) => a + (cur(c) ?? 0) * c.qty, 0) + prods.reduce((a, p) => a + (p.value ?? 0) * p.qty, 0); }
 function pushTotalHistory() {
@@ -444,12 +454,15 @@ function openTotalChart() {
     <p class="msg">Un punto por día en que abres la app.</p>`);
 }
 function purchaseHtml(c) {
-  const u = unitCost(c), pl = profitOf(c, cur(c));
+  const u = unitCost(c), pl = profitOf(c, cur(c)), noMkt = c.sugg == null && c.price == null;
   return `<div class="sugbox"><div class="stats">Mi compra · ${c.qty} ud.</div>
     <div class="form"><label>Precio medio pagado por carta (€)<input id="ecCost" type="text" inputmode="decimal" value="${u != null ? numStr(u) : ''}" placeholder="vacío = salió de un sobre (0 €)"></label></div>
+    ${noMkt ? `<div class="form"><label>Valor actual por carta (€) · sin precio automático<input id="ecManual" type="text" inputmode="decimal" value="${c.manual != null ? numStr(c.manual) : ''}" placeholder="ej. 5"></label></div>` : ''}
     ${pl != null ? `<div class="stats">Beneficio / pérdida actual: ${plHtml(pl)}</div>` : ''}
     ${(c.buys || []).length ? `<div class="stats">Registro de compras:<br>${c.buys.map(b => `${esc(b.date)} · ${esc(b.qty)} ud · ${b.cost != null ? eur(b.cost) : 'sin precio'}`).join('<br>')}</div>` : ''}
-    <button class="primary" id="ecSave">Guardar precio pagado</button>
+    <button class="primary" id="ecSave">Guardar</button>
+    <div class="form"><label>Mi foto de esta carta<input id="ecPhoto" type="file" accept="image/*"></label></div>
+    ${c.photo ? `<img class="prodPrev" src="${esc(c.photo)}" alt=""><button class="ghost" id="ecPhotoDel">Quitar mi foto</button>` : ''}
     <button class="ghost" id="ecSell">Vender en Wallapop</button>
     <button class="danger" id="ecDel" style="margin-top:8px">Quitar de mi colección</button></div>`;
 }
@@ -465,7 +478,7 @@ async function openCardChart(c) {
   $('sheetContent').innerHTML = `${head}${link}
     ${purchaseHtml(c)}
     ${vs.length > 1 ? `<h3>Variantes de esta carta</h3><div class="vlist">${vs.map(v => `<div class="vopt"><span>${esc(variantLabel(v) || 'normal')}${owned(v) ? ` <small class="stats">(tienes ×${owned(v)})</small>` : ''}</span>
-      <span><b>${eur(priceOf(card, v.variantId)?.sugg)}</b> <button type="button" class="addv" data-v="${esc(v.variantId)}">+</button></span></div>`).join('')}</div>` : ''}`;
+      <span><b>${priceTxt(card, v.variantId)}</b> <button type="button" class="addv" data-v="${esc(v.variantId)}">+</button></span></div>`).join('')}</div>` : ''}`;
   document.querySelectorAll('.addv').forEach(b => b.onclick = () => {
     addCardToColl(card, c.lang, b.dataset.v);
     toast(`Añadida: ${card.name}`);
@@ -474,8 +487,15 @@ async function openCardChart(c) {
   $('ecSave').onclick = () => {
     const v = parseNum($('ecCost').value);
     if (v == null) { c.costQty = 0; c.costTotal = 0; } else { c.costQty = c.qty; c.costTotal = v * c.qty; }
+    if ($('ecManual')) c.manual = parseNum($('ecManual').value);
     save(); renderColl(); $('ecSave').textContent = 'Guardado ✓';
   };
+  $('ecPhoto').onchange = async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try { c.photo = await resizeImage(f, 500); save(); renderColl(); openCardChart(c); } catch { alert('No se pudo leer la foto.'); }
+  };
+  if ($('ecPhotoDel')) $('ecPhotoDel').onclick = () => { c.photo = null; save(); renderColl(); openCardChart(c); };
   $('ecSell').onclick = () => openSell(c, 'card');
   $('ecDel').onclick = () => {
     if (confirm('¿Quitar esta carta de tu colección?')) { coll = coll.filter(x => x !== c); save(); renderColl(); $('sheet').hidden = true; }
@@ -507,7 +527,7 @@ async function copyText(text, btn) {
 }
 function openSell(it, kind) {
   const isCard = kind === 'card';
-  const base = isCard ? (it.sugg ?? it.price) : it.value;
+  const base = isCard ? (it.sugg ?? it.price ?? it.manual) : it.value;
   const conds = isCard ? COND_CARD : COND_PROD;
   const st = { cond: conds[0], margin: 25 }; // siempre +25 % por defecto; se puede cambiar en cada anuncio
   const num = isCard ? String(it.id).split('-').pop() : '';
@@ -608,13 +628,16 @@ function renderColl() {
       const costBlock = `<div class="pl sep"><span>Pagado c/u</span><b>${paid ? eur(paidTotal(c) / c.qty) : 'de sobre (0 €)'}</b></div>
            <div class="pl"><span>Beneficio</span><b>${plHtml(pl)}</b></div>
            <div class="pl"><span>Rentabilidad</span><b>${pct == null ? '—' : `<span class="${pct > 0 ? 'up' : pct < 0 ? 'down' : 'flat'}">${pct > 0 ? '+' : ''}${pct.toFixed(1)}%</span>`}</b></div>`;
-      el.innerHTML = `${c.image ? `<img loading="lazy" src="${esc(c.image)}" alt="">` : '<div class="noimg">Sin imagen</div>'}
+      const hasMkt = c.sugg != null || c.price != null;
+      const imgSrc = c.photo || c.image;
+      el.innerHTML = `${imgSrc ? `<img loading="lazy" src="${esc(imgSrc)}" alt="">` : '<div class="noimg">Sin imagen</div>'}
         <div class="nm">${esc(c.name)} <span class="badge">×${c.qty}</span></div>
         <div class="sub"><b class="setname">${esc(c.set)}</b><br>${esc(String(c.id).split('-').pop())} · ${LANGS[c.lang]} · ${esc(c.variant)}</div>
         <div class="pr">
-          <div class="pl"><span>Desde</span><b>${eur(c.low)}</b></div>
+          ${hasMkt ? `<div class="pl"><span>Desde</span><b>${eur(c.low)}</b></div>
           <div class="pl"><span>Tendencia</span><b>${eur(c.trend ?? c.price)}</b></div>
-          <div class="pl sg"><span>Sugerido</span><b>${eur(c.sugg ?? c.price)}</b></div>
+          <div class="pl sg"><span>Sugerido</span><b>${eur(c.sugg ?? c.price)}</b></div>`
+          : `<div class="pl sg"><span>Valor (tú)</span><b>${c.manual != null ? eur(c.manual) : 'sin valor'}</b></div><div class="pl"><span>Sin precio automático</span></div>`}
           ${d != null ? `<div class="pl"><span>Cambio</span><b><span class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${Math.abs(d).toFixed(1)}%</span></b></div>` : ''}
           ${costBlock}
           <div class="pl tot"><span>Total</span><b>${eur((cur(c) ?? 0) * c.qty)}</b></div>
@@ -791,6 +814,399 @@ $('importFile').onchange = async e => {
   e.target.value = '';
 };
 
+
+// ---------- Cuenta y sincronización entre dispositivos (Supabase) ----------
+// La colección se guarda en el móvil y, si has iniciado sesión, también en tu cuenta.
+// Al sincronizar se FUSIONAN los cambios de todos tus dispositivos (no se pisan).
+const CFG = window.TCG_CONFIG || {};
+const CLOUD_ON = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY);
+const SESSION_KEY = 'tcg-session', META_KEY = 'tcg-sync-meta';
+const readJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+let session = readJSON(SESSION_KEY, null);
+let syncing = false, syncAgain = false, syncTimer = null, lastSync = null;
+
+const CARD_USER = ['key', 'id', 'lang', 'variantId', 'variant', 'qty', 'name', 'set', 'costTotal', 'costQty', 'buys', 'manual', 'photo'];
+const CARD_MARKET = ['image', 'price', 'prevPrice', 'low', 'trend', 'sugg', 'prevSugg', 'updated', 'history'];
+const pick = (o, fs) => { const r = {}; for (const f of fs) if (f in o) r[f] = o[f]; return r; };
+function hashOf(o) {
+  const s = JSON.stringify(o); let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return h + ':' + s.length;
+}
+const cardHash = c => hashOf(pick(c, CARD_USER));
+const prodHash = p => hashOf(Object.fromEntries(Object.keys(p).sort().map(k => [k, p[k]])));
+
+// Fusión de dos copias (función pura, la misma lógica en todos los dispositivos).
+function mergeCard(L, R) {
+  const base = (R._m || 0) >= (L._m || 0) ? R : L;       // lo que tú editas: gana la edición más reciente
+  const mk = (R.updated || 0) > (L.updated || 0) ? R : L; // precios: gana el dato más reciente
+  return { ...pick(base, CARD_USER), ...pick(mk, CARD_MARKET), _m: Math.max(L._m || 0, R._m || 0) };
+}
+const mergeProd = (L, R) => ({ ...((R._m || 0) >= (L._m || 0) ? R : L), _m: Math.max(L._m || 0, R._m || 0) });
+function mergeLists(L, R, keyFn, mergeItem, prefix, tombs) {
+  const map = new Map();
+  for (const it of R) map.set(keyFn(it), { r: it });
+  for (const it of L) { const k = keyFn(it), e = map.get(k) || {}; e.l = it; map.set(k, e); }
+  const out = [];
+  for (const [k, e] of map) {
+    const item = e.l && e.r ? mergeItem(e.l, e.r) : (e.l || e.r);
+    const t = tombs[prefix + k] || 0;
+    if (t && t >= (item._m || 0)) continue;   // se borró después de la última edición
+    out.push(item);
+    if (t) delete tombs[prefix + k];          // se volvió a añadir después: ya no vale el borrado
+  }
+  return out;
+}
+function mergeHist(a, b) {
+  const m = new Map();
+  for (const p of [...(a || []), ...(b || [])]) { const k = new Date(p[0]).toDateString(), e = m.get(k); if (!e || p[0] > e[0]) m.set(k, p); }
+  return [...m.values()].sort((x, y) => x[0] - y[0]).slice(-365);
+}
+function mergeDocs(local, remote) {
+  const tombs = { ...(remote.tombs || {}) };
+  for (const k of Object.keys(local.tombs || {})) tombs[k] = Math.max(tombs[k] || 0, local.tombs[k]);
+  const cards = mergeLists(local.cards, remote.cards || [], c => c.key, mergeCard, 'c:', tombs);
+  const products = mergeLists(local.products, remote.products || [], p => p.id, mergeProd, 'p:', tombs);
+  const limit = Date.now() - 90 * 86400000;
+  for (const k of Object.keys(tombs)) if (tombs[k] < limit) delete tombs[k];
+  return { v: 2, cards, products, tombs, totalHist: mergeHist(local.totalHist, remote.totalHist) };
+}
+
+// Detecta qué ha cambiado en este dispositivo desde la última sincronización.
+function stamp(meta) {
+  const now = Date.now();
+  const seenC = new Set(), seenP = new Set();
+  for (const c of coll) { seenC.add(c.key); const h = cardHash(c); if (!meta.c[c.key] || meta.c[c.key].h !== h) meta.c[c.key] = { h, m: now }; }
+  for (const p of prods) { seenP.add(p.id); const h = prodHash(p); if (!meta.p[p.id] || meta.p[p.id].h !== h) meta.p[p.id] = { h, m: now }; }
+  for (const k of Object.keys(meta.c)) if (!seenC.has(k)) { meta.tomb['c:' + k] = now; delete meta.c[k]; }
+  for (const k of Object.keys(meta.p)) if (!seenP.has(k)) { meta.tomb['p:' + k] = now; delete meta.p[k]; }
+}
+const emptyMeta = () => ({ uid: session?.uid || null, c: {}, p: {}, tomb: {} });
+function loadMeta() {
+  const m = readJSON(META_KEY, null);
+  if (!m || m.uid !== (session?.uid || null)) return emptyMeta();
+  return { c: m.c || {}, p: m.p || {}, tomb: m.tomb || {}, uid: m.uid };
+}
+
+// --- llamadas a Supabase ---
+async function cloudFetch(path, opts = {}) {
+  const r = await fetch(CFG.SUPABASE_URL.replace(/\/$/, '') + path, {
+    ...opts, headers: { apikey: CFG.SUPABASE_ANON_KEY, 'Content-Type': 'application/json', ...(opts.headers || {}) }
+  });
+  const text = await r.text();
+  let body = null; try { body = text ? JSON.parse(text) : null; } catch {}
+  if (!r.ok) { const e = new Error(body?.error_description || body?.msg || body?.message || 'HTTP ' + r.status); e.status = r.status; throw e; }
+  return body;
+}
+function setSession(b) {
+  session = { access_token: b.access_token, refresh_token: b.refresh_token, expires_at: Math.floor(Date.now() / 1000) + (b.expires_in || 3600), uid: b.user?.id || session?.uid, email: b.user?.email || session?.email };
+  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+}
+async function accessToken() {
+  if (!session) throw new Error('Sin sesión');
+  if (session.expires_at - 60 < Date.now() / 1000) {
+    try { setSession(await cloudFetch('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: JSON.stringify({ refresh_token: session.refresh_token }) })); }
+    catch (e) { if (e.status === 400 || e.status === 401) { session = null; localStorage.removeItem(SESSION_KEY); } throw e; }
+  }
+  return session.access_token;
+}
+const cloudRest = async (path, opts = {}) => cloudFetch('/rest/v1/' + path, { ...opts, headers: { Authorization: 'Bearer ' + await accessToken(), ...(opts.headers || {}) } });
+
+async function syncNow() {
+  if (!CLOUD_ON || !session) return false;
+  if (syncing) { syncAgain = true; return false; }
+  syncing = true; setSyncStatus('Sincronizando…');
+  try {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const fresh = !readJSON(META_KEY, null) || readJSON(META_KEY, null).uid !== session.uid; // primera vez en este dispositivo
+      const meta = loadMeta();
+      stamp(meta);
+      const rows = await cloudRest(`user_data?select=data,version&user_id=eq.${encodeURIComponent(session.uid)}`);
+      const row = rows[0] || null;
+      // En la primera sincronización, lo que ya está en la nube manda sobre una copia local antigua.
+      const inCloudC = new Set((row?.data?.cards || []).map(c => c.key)), inCloudP = new Set((row?.data?.products || []).map(p => p.id));
+      const local = {
+        cards: coll.map(c => ({ ...c, _m: fresh && inCloudC.has(c.key) ? 0 : meta.c[c.key].m })),
+        products: prods.map(p => ({ ...p, _m: fresh && inCloudP.has(p.id) ? 0 : meta.p[p.id].m })),
+        tombs: meta.tomb, totalHist
+      };
+      const merged = mergeDocs(local, row?.data || {});
+      // aplica lo fusionado en este dispositivo
+      meta.c = {}; meta.p = {};
+      coll = merged.cards.map(c => { const { _m, ...it } = c; meta.c[it.key] = { h: cardHash(it), m: _m || 0 }; return it; });
+      prods = merged.products.map(p => { const { _m, ...it } = p; meta.p[it.id] = { h: prodHash(it), m: _m || 0 }; return it; });
+      meta.tomb = merged.tombs; meta.uid = session.uid;
+      totalHist = merged.totalHist;
+      localStorage.setItem(META_KEY, JSON.stringify(meta));
+      localStorage.setItem(TOTAL_KEY, JSON.stringify(totalHist));
+      applyingSync = true; save(); applyingSync = false;
+      renderTotals(); if (!$('viewColl').hidden) renderColl();
+      // sube; si otro dispositivo se ha adelantado, repite
+      const body = { data: merged, updated_at: new Date().toISOString() };
+      let ok;
+      if (row) {
+        const res = await cloudRest(`user_data?user_id=eq.${encodeURIComponent(session.uid)}&version=eq.${row.version}`, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ ...body, version: row.version + 1 }) });
+        ok = Array.isArray(res) && res.length > 0;
+      } else {
+        try { await cloudRest('user_data', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ ...body, user_id: session.uid, version: 1 }) }); ok = true; }
+        catch (e) { if (e.status === 409) ok = false; else throw e; }
+      }
+      if (ok) { lastSync = Date.now(); setSyncStatus('☁ Sincronizado ' + new Date(lastSync).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })); return true; }
+    }
+    setSyncStatus('☁ Hubo cambios a la vez en otro dispositivo. Reintentando más tarde…');
+    return false;
+  } catch (e) {
+    setSyncStatus(!session ? '☁ Sesión caducada: entra de nuevo en Cuenta' : '☁ Sin conexión con la nube. Tus datos están a salvo en este móvil.');
+    return false;
+  } finally {
+    syncing = false;
+    if (syncAgain) { syncAgain = false; scheduleSync(); }
+  }
+}
+function scheduleSync() {
+  if (!CLOUD_ON || !session) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncNow, 2500);
+}
+function setSyncStatus(msg) { const el = $('syncStatus'); if (el) el.textContent = msg; }
+function idleStatus() {
+  if (!CLOUD_ON) setSyncStatus('');
+  else if (!session) setSyncStatus('☁ Sin cuenta: tus datos solo están en este móvil. Pulsa Cuenta para sincronizar.');
+}
+
+// --- pantalla de cuenta ---
+const AUTH_ERRORS = { 'Invalid login credentials': 'Email o contraseña incorrectos.', 'User already registered': 'Ese email ya tiene cuenta: pulsa Entrar.', 'Email not confirmed': 'Confirma tu email (te llegó un correo) y vuelve a pulsar Entrar.' };
+function openAccount() {
+  if (!CLOUD_ON) {
+    openSheet('<h2>Cuenta</h2><p class="msg">La nube aún no está configurada. Sigue la guía <b>nube/GUIA-SYNC.md</b> y rellena el archivo <b>config.js</b>.</p>');
+    return;
+  }
+  if (session) {
+    openSheet(`<h2>Cuenta</h2><p class="stats">Sesión iniciada: <b>${esc(session.email)}</b></p>
+      <p class="stats" id="accStat">${esc($('syncStatus').textContent)}</p>
+      <button class="primary" id="accSync">Sincronizar ahora</button>
+      <button class="danger" id="accOut" style="margin-top:8px">Cerrar sesión (los datos se quedan en este móvil)</button>`);
+    $('accSync').onclick = async () => { $('accSync').textContent = 'Sincronizando…'; await syncNow(); $('accSync').textContent = 'Sincronizar ahora'; $('accStat').textContent = $('syncStatus').textContent; };
+    $('accOut').onclick = async () => {
+      try { await cloudFetch('/auth/v1/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + session.access_token } }); } catch {}
+      session = null; localStorage.removeItem(SESSION_KEY); idleStatus(); $('sheet').hidden = true; toast('Sesión cerrada');
+    };
+    return;
+  }
+  openSheet(`<h2>Cuenta</h2>
+    <p class="stats">Con una cuenta ves la misma colección en todos tus dispositivos. Usa el mismo email y contraseña en cada uno.</p>
+    <div class="form">
+      <label>Email<input id="accEmail" type="email" autocomplete="email" inputmode="email"></label>
+      <label>Contraseña (mínimo 6 caracteres)<input id="accPass" type="password" autocomplete="current-password"></label>
+    </div>
+    <p class="msg" id="accMsg"></p>
+    <button class="primary" id="accIn">Entrar</button>
+    <button class="ghost" id="accUp">Crear cuenta</button>`);
+  const go = async kind => {
+    const email = $('accEmail').value.trim(), password = $('accPass').value;
+    if (!email || password.length < 6) { $('accMsg').textContent = 'Pon un email y una contraseña de al menos 6 caracteres.'; return; }
+    $('accMsg').textContent = 'Un momento…';
+    try {
+      const b = await cloudFetch(kind === 'up' ? '/auth/v1/signup' : '/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email, password }) });
+      if (!b?.access_token) { $('accMsg').textContent = 'Cuenta creada. Confirma el email que te hemos enviado y luego pulsa Entrar.'; return; }
+      setSession(b); $('sheet').hidden = true; toast('Sesión iniciada');
+      await syncNow();
+    } catch (e) { $('accMsg').textContent = AUTH_ERRORS[e.message] || ('No se pudo: ' + e.message); }
+  };
+  $('accIn').onclick = () => go('in');
+  $('accUp').onclick = () => go('up');
+}
+$('accBtn').onclick = openAccount;
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
+window.addEventListener('online', scheduleSync);
+
+
+// ---------- Escáner de cartas (foto -> lectura de texto -> candidatas) ----------
+// Lee con OCR el nombre (arriba) y el número "119/132" (abajo) y busca candidatas.
+// Es una ayuda: puede fallar con reflejos o poca luz; siempre eliges tú la correcta.
+const STOP_WORDS = new Set(['basico', 'basic', 'fase', 'stage', 'entrenador', 'trainer', 'partidario', 'supporter', 'objeto', 'item', 'herramienta', 'tool', 'estadio', 'stadium', 'energia', 'energy', 'pokemon', 'evoluciona', 'evolves', 'from', 'de', 'ps', 'hp', 'tera', 'mega']);
+const lev = (a, b) => {
+  const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[n];
+};
+const nameSim = (a, b) => { a = a.replace(/\s/g, ''); b = b.replace(/\s/g, ''); if (!a || !b) return 0; return 1 - lev(a, b) / Math.max(a.length, b.length); };
+function ocrNameCandidates(lines) {
+  const out = [];
+  for (const l of lines.slice(0, 8)) {
+    const words = norm(l).replace(/[^a-z\s'-]/g, ' ').split(/\s+/).filter(w => w.length >= 2 && !STOP_WORDS.has(w));
+    const cand = words.join(' ').trim();
+    if (cand.replace(/\s/g, '').length >= 4 && !out.includes(cand)) out.push(cand);
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+// Número de la carta "119/132". La lectura falla a veces (la barra sale como 7, sobran cifras), así que
+// devolvemos el número y los totales posibles.
+function ocrNumber(lines) {
+  for (const l of [...lines].reverse().slice(0, 8)) {
+    let m = String(l).match(/(\d{1,3})\s*[\/|\\]\s*(\d{2,4})/);
+    if (!m) m = String(l).match(/\b(\d{3})7(\d{3})\b/);
+    if (m) {
+      const totals = [parseInt(m[2], 10)];
+      if (m[2].length === 4) totals.push(parseInt(m[2].slice(0, 3), 10));
+      return { num: parseInt(m[1], 10), total: totals[0], totals };
+    }
+  }
+  return null;
+}
+const closeCount = (c, t) => { const a = String(c), b = String(t); return a === b || (a.length === b.length && lev(a, b) <= 1); };
+// lines = { name: [líneas de arriba], num: [líneas de abajo] }
+async function scanLookup(input, lang) {
+  const nameLines = Array.isArray(input) ? input : input.name, numLines = Array.isArray(input) ? input : input.num;
+  const names = ocrNameCandidates(nameLines), nn = ocrNumber(numLines);
+  const pool = new Map();
+  const add = (c, extra = {}) => { const e = pool.get(c.id) || { c, score: 0 }; Object.assign(e, extra); pool.set(c.id, e); };
+  // 1) por número y total de la colección (con tolerancia a una cifra mal leída)
+  if (nn) {
+    if (!setList[lang]) { try { setList[lang] = (await api(`/${lang}/sets`)).reverse(); } catch {} }
+    const sets = (setList[lang] || []).filter(st => nn.totals.some(t => closeCount(st.cardCount?.official, t))).slice(0, 14);
+    await Promise.all(sets.map(async st => {
+      try {
+        const d = await api(`/${lang}/sets/${encodeURIComponent(st.id)}`);
+        const c = (d.cards || []).find(x => parseInt(x.localId, 10) === nn.num);
+        if (c) add(c, { byNum: nn.totals.includes(st.cardCount?.official) ? 0.5 : 0.25 });
+      } catch {}
+    }));
+  }
+  // 2) por nombre (con tolerancia a errores de lectura)
+  const tokens = [];
+  for (const cand of names.slice(0, 3)) {
+    const ws = cand.split(' ').filter(w => w.length >= 4).sort((x, y) => y.length - x.length).slice(0, 2);
+    for (const w of ws) if (!tokens.includes(w)) tokens.push(w);
+  }
+  await Promise.all(tokens.slice(0, 5).map(async t => {
+    for (const q of [t, t.slice(0, 4)]) {
+      try {
+        const list = await api(`/${lang}/cards?name=${encodeURIComponent(q)}&pagination:page=1&pagination:itemsPerPage=100`);
+        for (const c of list) add(c);
+        if (list.length >= 3) break;
+      } catch {}
+    }
+  }));
+  // puntuación: parecido del nombre + coincidencia de número
+  const ranked = [];
+  for (const e of pool.values()) {
+    const cn = norm(e.c.name);
+    const sim = names.length ? Math.max(0, ...names.map(n => nameSim(cn, n))) : 0;
+    const numHit = nn && parseInt(e.c.localId, 10) === nn.num;
+    if (e.byNum && names.length && sim < 0.4) e.byNum = 0;   // el número solo vale si el nombre se parece algo
+    e.score = sim + (e.byNum || 0) + (numHit ? 0.25 : 0);
+    ranked.push(e);
+  }
+  ranked.sort((x, y) => y.score - x.score);
+  return { cards: ranked.slice(0, 8).map(e => e.c), names, nn };
+}
+
+async function loadTesseract() {
+  if (window.Tesseract) return;
+  await new Promise((res, rej) => {
+    const sc = document.createElement('script');
+    sc.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+    sc.onload = res; sc.onerror = () => rej(new Error('No se pudo cargar el lector de texto. Comprueba tu conexión.'));
+    document.head.appendChild(sc);
+  });
+}
+const ocrWorkers = {};
+async function getOcrWorker(code, onProgress) {
+  await loadTesseract();
+  if (!ocrWorkers[code]) {
+    ocrWorkers[code] = await window.Tesseract.createWorker(code, 1, {
+      langPath: `https://cdn.jsdelivr.net/npm/@tesseract.js-data/${code}/4.0.0_best_int`,
+      logger: m => { if (m.status && onProgress) onProgress(m); }
+    });
+  }
+  return ocrWorkers[code];
+}
+function fileToCanvas(file, maxSide = 1600) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, maxSide / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); res(c);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('No se pudo leer la foto.')); };
+    img.src = url;
+  });
+}
+// Recorta una franja de la foto, la amplía y mejora el contraste (ayuda mucho a leer letra pequeña).
+function bandCanvas(src, y0, y1) {
+  const sy = Math.round(src.height * y0), sh = Math.max(1, Math.round(src.height * (y1 - y0)));
+  const k = Math.min(2, 2200 / src.width);
+  const c = document.createElement('canvas');
+  c.width = Math.round(src.width * k); c.height = Math.round(sh * k);
+  const ctx = c.getContext('2d');
+  ctx.drawImage(src, 0, sy, src.width, sh, 0, 0, c.width, c.height);
+  const im = ctx.getImageData(0, 0, c.width, c.height), d = im.data, hist = new Uint32Array(256);
+  for (let i = 0; i < d.length; i += 4) { const g = (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11) | 0; d[i] = d[i + 1] = d[i + 2] = g; hist[g]++; }
+  const total = d.length / 4; let lo = 0, hi = 255, acc = 0;
+  for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc > total * 0.01) { lo = v; break; } }
+  acc = 0;
+  for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc > total * 0.01) { hi = v; break; } }
+  const span = Math.max(30, hi - lo);
+  for (let i = 0; i < d.length; i += 4) { const g = Math.max(0, Math.min(255, ((d[i] - lo) * 255) / span)); d[i] = d[i + 1] = d[i + 2] = g; }
+  ctx.putImageData(im, 0, 0);
+  return c;
+}
+const ocrLines = data => (data.blocks ? data.blocks.flatMap(b => b.paragraphs.flatMap(p => p.lines)).map(l => l.text) : String(data.text || '').split('\n')).map(t => t.trim()).filter(Boolean);
+async function scanFile(file) {
+  const lang = $('lang').value;
+  const msg = t => { const el = $('scanMsg'); if (el) el.textContent = t; };
+  if (lang === 'ja') { msg('El escáner funciona de momento en español e inglés. Cambia el idioma y repite.'); return; }
+  try {
+    msg('Preparando la foto…');
+    const canvas = await fileToCanvas(file, 2000);
+    msg('Cargando el lector de texto (la primera vez tarda un poco)…');
+    const worker = await getOcrWorker(lang === 'en' ? 'eng' : 'spa', m => msg(`Leyendo la carta… ${Math.round((m.progress || 0) * 100)}%`));
+    await worker.setParameters({ tessedit_pageseg_mode: '6' });
+    msg('Leyendo el nombre…');
+    const top = ocrLines((await worker.recognize(bandCanvas(canvas, 0, 0.16))).data);
+    msg('Leyendo el número…');
+    const bottom = ocrLines((await worker.recognize(bandCanvas(canvas, 0.84, 1))).data);
+    let input = { name: top, num: bottom };
+    if (!ocrNameCandidates(top).length && !ocrNumber(bottom)) {   // por si la carta no llena la foto: lee todo
+      msg('Leyendo la foto entera…');
+      await worker.setParameters({ tessedit_pageseg_mode: '3' });
+      const full = ocrLines((await worker.recognize(canvas)).data);
+      input = { name: full, num: full };
+    }
+    msg('Buscando candidatas…');
+    const r = await scanLookup(input, lang);
+    $('sheet').hidden = true;
+    resetResults();
+    searchState = { q: '', lang, setId: '', page: 1 };
+    if (!r.cards.length) { $('searchMsg').textContent = 'No he podido reconocer la carta. Prueba con más luz, sin reflejos y la carta vertical y llenando la foto, o búscala por nombre.'; return; }
+    $('searchMsg').textContent = `Candidatas${r.names[0] ? ` para "${r.names[0]}"` : ''}${r.nn ? ` · ${r.nn.num}/${r.nn.total}` : ''}. Compara con tu carta (colección y número) y toca la correcta o pulsa +.`;
+    renderCardTiles(r.cards, lang);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } catch (e) {
+    msg(e.message || 'No se pudo leer la carta. Inténtalo de nuevo.');
+  }
+}
+function openScanner() {
+  openSheet(`<h2>Escanear carta</h2>
+    <p class="stats">Haz una foto a <b>una sola carta</b>, derecha (en vertical), que llene la foto, con buena luz y sin reflejos. La app lee el nombre y el número y te propone candidatas. Usa el idioma que tengas elegido arriba.</p>
+    <label class="fileBtn scanOpt">📷 Hacer foto<input id="scanCam" type="file" accept="image/*" capture="environment" hidden></label>
+    <label class="fileBtn scanOpt alt">🖼 Elegir de la galería<input id="scanGal" type="file" accept="image/*" hidden></label>
+    <p class="msg" id="scanMsg"></p>
+    <p class="msg">La primera vez se descarga el lector de texto (unos 6 MB) y necesita internet.</p>`);
+  for (const id of ['scanCam', 'scanGal']) $(id).onchange = e => { const f = e.target.files[0]; if (f) scanFile(f); e.target.value = ''; };
+}
+$('scanBtn').onclick = openScanner;
+
 // ---------- Inicio ----------
 renderTotals();
 loadSets();
@@ -814,4 +1230,9 @@ $('updateAppBtn').onclick = async () => {
   } catch {}
   location.reload();
 };
-if (coll.length || prods.length) { showTab('coll'); refreshPrices(); }
+idleStatus();
+if (coll.length || prods.length) showTab('coll');
+(async () => {
+  if (session) await syncNow();   // primero trae lo de tus otros dispositivos
+  if (coll.length || prods.length) { if ($('viewColl').hidden) showTab('coll'); refreshPrices(); }
+})();

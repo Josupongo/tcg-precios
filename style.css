@@ -91,3 +91,8 @@ h2{font-size:18px;margin:0 0 4px}h3{font-size:14px;color:var(--mut);margin:14px 
 .vopt{align-items:center}
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 24px);transform:translateX(-50%);background:#000c;color:#fff;padding:10px 16px;border-radius:20px;z-index:20;font-size:14px}
 .toast[hidden]{display:none}
+
+.stampnote{background:#2b2410;border:1px solid var(--acc);color:#ffe9a0;border-radius:10px;padding:8px 10px;font-size:13px;margin:10px 0}
+
+#searchForm .ghostbtn{background:transparent;border:1px solid var(--acc);color:var(--acc)}
+.scanOpt{display:block;text-align:center;margin-top:10px}.scanOpt.alt{background:transparent;border:1px solid var(--acc);color:var(--acc)}
