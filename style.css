@@ -96,3 +96,8 @@ h2{font-size:18px;margin:0 0 4px}h3{font-size:14px;color:var(--mut);margin:14px 
 
 #searchForm .ghostbtn{background:transparent;border:1px solid var(--acc);color:var(--acc)}
 .scanOpt{display:block;text-align:center;margin-top:10px}.scanOpt.alt{background:transparent;border:1px solid var(--acc);color:var(--acc)}
+
+.gate{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px;overflow:auto}
+.gateBox{width:100%;max-width:380px}.gateBox h1{text-align:center;font-size:26px;margin:0 0 6px}.gateBox .stats{text-align:center}
+.linkbtn{display:block;margin:16px auto 0;background:none;border:0;color:var(--mut);text-decoration:underline;font-size:14px}
+.chk{display:flex!important;align-items:center;gap:8px;color:var(--fg)!important;font-size:14px!important}.chk input{width:auto!important;margin:0!important}

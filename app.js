@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v17';
+const APP_VERSION = 'v19';
 // Datos: API pública TCGdex (https://tcgdex.dev). Precios de Cardmarket en EUR.
 const API = 'https://api.tcgdex.net/v2';
 const PAGE_SIZE = 24;
@@ -822,7 +822,16 @@ const CFG = window.TCG_CONFIG || {};
 const CLOUD_ON = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY);
 const SESSION_KEY = 'tcg-session', META_KEY = 'tcg-sync-meta';
 const readJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const SKIP_KEY = 'tcg-skip-login';
 let session = readJSON(SESSION_KEY, null);
+if (!session) { try { session = JSON.parse(sessionStorage.getItem(SESSION_KEY)); if (session) session.persist = false; } catch { session = null; } }
+else session.persist = true;
+function storeSession() {
+  const keep = session.persist !== false;
+  (keep ? sessionStorage : localStorage).removeItem(SESSION_KEY);
+  (keep ? localStorage : sessionStorage).setItem(SESSION_KEY, JSON.stringify(session));
+}
+function clearSession() { session = null; localStorage.removeItem(SESSION_KEY); try { sessionStorage.removeItem(SESSION_KEY); } catch {} }
 let syncing = false, syncAgain = false, syncTimer = null, lastSync = null;
 
 const CARD_USER = ['key', 'id', 'lang', 'variantId', 'variant', 'qty', 'name', 'set', 'costTotal', 'costQty', 'buys', 'manual', 'photo'];
@@ -889,24 +898,30 @@ function loadMeta() {
 }
 
 // --- llamadas a Supabase ---
+// Aunque en config.js se pegue la dirección con "/rest/v1/" o una barra al final, se usa solo https://xxxx.supabase.co
+function cloudBase() {
+  try { return new URL(String(CFG.SUPABASE_URL).trim().replace(/^['"]|['"]$/g, '')).origin; }
+  catch { throw new Error('La dirección de config.js (SUPABASE_URL) no es válida. Debe ser como https://abcdefgh.supabase.co'); }
+}
 async function cloudFetch(path, opts = {}) {
-  const r = await fetch(CFG.SUPABASE_URL.replace(/\/$/, '') + path, {
-    ...opts, headers: { apikey: CFG.SUPABASE_ANON_KEY, 'Content-Type': 'application/json', ...(opts.headers || {}) }
+  const r = await fetch(cloudBase() + path, {
+    ...opts, headers: { apikey: String(CFG.SUPABASE_ANON_KEY).trim(), 'Content-Type': 'application/json', ...(opts.headers || {}) }
   });
   const text = await r.text();
   let body = null; try { body = text ? JSON.parse(text) : null; } catch {}
   if (!r.ok) { const e = new Error(body?.error_description || body?.msg || body?.message || 'HTTP ' + r.status); e.status = r.status; throw e; }
   return body;
 }
-function setSession(b) {
-  session = { access_token: b.access_token, refresh_token: b.refresh_token, expires_at: Math.floor(Date.now() / 1000) + (b.expires_in || 3600), uid: b.user?.id || session?.uid, email: b.user?.email || session?.email };
-  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+function setSession(b, keep) {
+  const persist = keep ?? session?.persist ?? true;
+  session = { persist, access_token: b.access_token, refresh_token: b.refresh_token, expires_at: Math.floor(Date.now() / 1000) + (b.expires_in || 3600), uid: b.user?.id || session?.uid, email: b.user?.email || session?.email };
+  storeSession();
 }
 async function accessToken() {
   if (!session) throw new Error('Sin sesión');
   if (session.expires_at - 60 < Date.now() / 1000) {
     try { setSession(await cloudFetch('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: JSON.stringify({ refresh_token: session.refresh_token }) })); }
-    catch (e) { if (e.status === 400 || e.status === 401) { session = null; localStorage.removeItem(SESSION_KEY); } throw e; }
+    catch (e) { if (e.status === 400 || e.status === 401) clearSession(); throw e; }
   }
   return session.access_token;
 }
@@ -989,32 +1004,54 @@ function openAccount() {
     $('accSync').onclick = async () => { $('accSync').textContent = 'Sincronizando…'; await syncNow(); $('accSync').textContent = 'Sincronizar ahora'; $('accStat').textContent = $('syncStatus').textContent; };
     $('accOut').onclick = async () => {
       try { await cloudFetch('/auth/v1/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + session.access_token } }); } catch {}
-      session = null; localStorage.removeItem(SESSION_KEY); idleStatus(); $('sheet').hidden = true; toast('Sesión cerrada');
+      clearSession(); localStorage.removeItem(SKIP_KEY); idleStatus(); $('sheet').hidden = true; toast('Sesión cerrada');
     };
     return;
   }
   openSheet(`<h2>Cuenta</h2>
-    <p class="stats">Con una cuenta ves la misma colección en todos tus dispositivos. Usa el mismo email y contraseña en cada uno.</p>
-    <div class="form">
-      <label>Email<input id="accEmail" type="email" autocomplete="email" inputmode="email"></label>
-      <label>Contraseña (mínimo 6 caracteres)<input id="accPass" type="password" autocomplete="current-password"></label>
-    </div>
+    <p class="stats">Con una cuenta ves la misma colección en todos tus dispositivos. Usa el mismo email y contraseña en cada uno.</p><div id="authBox"></div>`);
+  renderAuthForm($('authBox'), async () => { $('sheet').hidden = true; toast('Sesión iniciada'); localStorage.removeItem(SKIP_KEY); await startFlow(); });
+}
+// Formulario de entrada. La contraseña NUNCA se guarda en la app: se guarda una sesión (un permiso que
+// se renueva solo). Para recordar usuario y contraseña, el móvil ofrece guardarlas en su llavero.
+function renderAuthForm(box, onDone) {
+  box.innerHTML = `<form id="authForm" class="form" autocomplete="on">
+    <label>Email<input id="accEmail" name="username" type="email" autocomplete="username" inputmode="email" autocapitalize="none" autocorrect="off"></label>
+    <label>Contraseña (mínimo 6 caracteres)<input id="accPass" name="password" type="password" autocomplete="current-password"></label>
+    <label class="chk"><input id="accKeep" type="checkbox" checked> Mantener la sesión iniciada en este dispositivo</label>
     <p class="msg" id="accMsg"></p>
-    <button class="primary" id="accIn">Entrar</button>
-    <button class="ghost" id="accUp">Crear cuenta</button>`);
+    <button class="primary" id="accIn" type="submit">Entrar</button>
+    <button class="ghost" id="accUp" type="button">Crear cuenta</button></form>`;
   const go = async kind => {
-    const email = $('accEmail').value.trim(), password = $('accPass').value;
+    const email = $('accEmail').value.trim(), password = $('accPass').value, keep = $('accKeep').checked;
     if (!email || password.length < 6) { $('accMsg').textContent = 'Pon un email y una contraseña de al menos 6 caracteres.'; return; }
     $('accMsg').textContent = 'Un momento…';
     try {
       const b = await cloudFetch(kind === 'up' ? '/auth/v1/signup' : '/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email, password }) });
       if (!b?.access_token) { $('accMsg').textContent = 'Cuenta creada. Confirma el email que te hemos enviado y luego pulsa Entrar.'; return; }
-      setSession(b); $('sheet').hidden = true; toast('Sesión iniciada');
-      await syncNow();
-    } catch (e) { $('accMsg').textContent = AUTH_ERRORS[e.message] || ('No se pudo: ' + e.message); }
+      setSession(b, keep);
+      await onDone();
+    } catch (e) {
+      $('accMsg').textContent = AUTH_ERRORS[e.message] || (/Invalid path/i.test(e.message) ? 'La dirección de Supabase en config.js no está bien. Debe ser solo https://TU-PROYECTO.supabase.co, sin nada después.' : /Invalid API key|apikey/i.test(e.message) ? 'La clave de config.js no es correcta. Copia la "publishable key" entera.' : 'No se pudo: ' + e.message);
+    }
   };
-  $('accIn').onclick = () => go('in');
-  $('accUp').onclick = () => go('up');
+  $('authForm').onsubmit = e => { e.preventDefault(); go('in'); };
+  $('accUp').onclick = () => { $('accPass').setAttribute('autocomplete', 'new-password'); go('up'); };
+}
+// Pantalla de entrada al abrir la app (si la nube está configurada y no hay sesión)
+function showGate() {
+  const g = document.createElement('div');
+  g.id = 'gate'; g.className = 'gate';
+  g.innerHTML = `<div class="gateBox"><h1>TCG Precios</h1><p class="stats">Entra para ver tu colección en todos tus dispositivos.</p><div id="gateForm"></div>
+    <button class="linkbtn" id="gateSkip" type="button">Usar sin cuenta (solo en este dispositivo)</button></div>`;
+  document.body.appendChild(g);
+  renderAuthForm($('gateForm'), async () => { g.remove(); toast('Sesión iniciada'); await startFlow(); });
+  $('gateSkip').onclick = () => { localStorage.setItem(SKIP_KEY, '1'); g.remove(); startFlow(); };
+}
+async function startFlow() {
+  if (session) await syncNow();   // primero trae lo de tus otros dispositivos
+  idleStatus();
+  if (coll.length || prods.length) { if ($('viewColl').hidden) showTab('coll'); refreshPrices(); }
 }
 $('accBtn').onclick = openAccount;
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
@@ -1232,7 +1269,4 @@ $('updateAppBtn').onclick = async () => {
 };
 idleStatus();
 if (coll.length || prods.length) showTab('coll');
-(async () => {
-  if (session) await syncNow();   // primero trae lo de tus otros dispositivos
-  if (coll.length || prods.length) { if ($('viewColl').hidden) showTab('coll'); refreshPrices(); }
-})();
+if (CLOUD_ON && !session && !localStorage.getItem(SKIP_KEY)) showGate(); else startFlow();
