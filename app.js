@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v19';
+const APP_VERSION = 'v21';
 // Datos: API pública TCGdex (https://tcgdex.dev). Precios de Cardmarket en EUR.
 const API = 'https://api.tcgdex.net/v2';
 const PAGE_SIZE = 24;
@@ -993,15 +993,30 @@ function idleStatus() {
 const AUTH_ERRORS = { 'Invalid login credentials': 'Email o contraseña incorrectos.', 'User already registered': 'Ese email ya tiene cuenta: pulsa Entrar.', 'Email not confirmed': 'Confirma tu email (te llegó un correo) y vuelve a pulsar Entrar.' };
 function openAccount() {
   if (!CLOUD_ON) {
-    openSheet('<h2>Cuenta</h2><p class="msg">La nube aún no está configurada. Sigue la guía <b>nube/GUIA-SYNC.md</b> y rellena el archivo <b>config.js</b>.</p>');
+    const why = !window.TCG_CONFIG ? 'La app no ha encontrado el archivo config.js. Comprueba que está subido a GitHub junto a index.html.'
+      : !String(CFG.SUPABASE_URL || '').trim() ? 'En config.js, SUPABASE_URL está vacía. Pega entre las comillas la dirección de tu proyecto (https://xxxx.supabase.co).'
+      : 'En config.js, SUPABASE_ANON_KEY está vacía. Pega entre las comillas la clave publishable.';
+    openSheet(`<h2>Cuenta</h2><p class="msg">La nube aún no está configurada.</p><p class="stampnote">${esc(why)}</p>
+      <p class="stats">Para comprobarlo, abre <b>${esc(location.origin + location.pathname.replace(/[^/]*$/, ''))}config.js</b> en el navegador: deben verse tu dirección y tu clave.</p>`);
     return;
   }
   if (session) {
     openSheet(`<h2>Cuenta</h2><p class="stats">Sesión iniciada: <b>${esc(session.email)}</b></p>
       <p class="stats" id="accStat">${esc($('syncStatus').textContent)}</p>
       <button class="primary" id="accSync">Sincronizar ahora</button>
-      <button class="danger" id="accOut" style="margin-top:8px">Cerrar sesión (los datos se quedan en este móvil)</button>`);
+      <button class="danger" id="accOut" style="margin-top:8px">Cerrar sesión (los datos se quedan en este móvil)</button>
+      <button class="ghost" id="accDel" style="margin-top:16px;border-color:var(--down);color:var(--down)">Eliminar mi cuenta y mis datos de la nube</button>
+      <p class="msg"><a href="privacidad.html" target="_blank" rel="noopener">Privacidad</a> · <a href="terminos.html" target="_blank" rel="noopener">Términos</a></p>`);
     $('accSync').onclick = async () => { $('accSync').textContent = 'Sincronizando…'; await syncNow(); $('accSync').textContent = 'Sincronizar ahora'; $('accStat').textContent = $('syncStatus').textContent; };
+    $('accDel').onclick = async () => {
+      if (!confirm('¿Eliminar tu cuenta y todos tus datos de la nube? No se puede deshacer.')) return;
+      try { await cloudRest('rpc/delete_my_account', { method: 'POST', body: '{}' }); }
+      catch (e) { $('accStat').textContent = 'No se pudo eliminar la cuenta: ' + e.message + ' (¿has ejecutado nube/supabase-borrar-cuenta.sql?)'; return; }
+      const wipe = confirm('Tu cuenta de la nube se ha eliminado.\n\n¿Borrar también la colección guardada en ESTE dispositivo?\nAceptar = borrar · Cancelar = conservar');
+      clearSession(); localStorage.removeItem(META_KEY); localStorage.removeItem(SKIP_KEY);
+      if (wipe) { coll = []; prods = []; totalHist = []; localStorage.removeItem(TOTAL_KEY); applyingSync = true; save(); applyingSync = false; renderColl(); }
+      idleStatus(); $('sheet').hidden = true; toast('Cuenta eliminada');
+    };
     $('accOut').onclick = async () => {
       try { await cloudFetch('/auth/v1/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + session.access_token } }); } catch {}
       clearSession(); localStorage.removeItem(SKIP_KEY); idleStatus(); $('sheet').hidden = true; toast('Sesión cerrada');
@@ -1019,6 +1034,7 @@ function renderAuthForm(box, onDone) {
     <label>Email<input id="accEmail" name="username" type="email" autocomplete="username" inputmode="email" autocapitalize="none" autocorrect="off"></label>
     <label>Contraseña (mínimo 6 caracteres)<input id="accPass" name="password" type="password" autocomplete="current-password"></label>
     <label class="chk"><input id="accKeep" type="checkbox" checked> Mantener la sesión iniciada en este dispositivo</label>
+    <label class="chk"><input id="accTerms" type="checkbox"> <span>He leído la <a href="privacidad.html" target="_blank" rel="noopener">política de privacidad</a> y los <a href="terminos.html" target="_blank" rel="noopener">términos de uso</a> (necesario para crear cuenta)</span></label>
     <p class="msg" id="accMsg"></p>
     <button class="primary" id="accIn" type="submit">Entrar</button>
     <button class="ghost" id="accUp" type="button">Crear cuenta</button></form>`;
@@ -1036,7 +1052,10 @@ function renderAuthForm(box, onDone) {
     }
   };
   $('authForm').onsubmit = e => { e.preventDefault(); go('in'); };
-  $('accUp').onclick = () => { $('accPass').setAttribute('autocomplete', 'new-password'); go('up'); };
+  $('accUp').onclick = () => {
+    if (!$('accTerms').checked) { $('accMsg').textContent = 'Para crear la cuenta marca que has leído la política de privacidad y los términos.'; return; }
+    $('accPass').setAttribute('autocomplete', 'new-password'); go('up');
+  };
 }
 // Pantalla de entrada al abrir la app (si la nube está configurada y no hay sesión)
 function showGate() {

@@ -101,3 +101,6 @@ h2{font-size:18px;margin:0 0 4px}h3{font-size:14px;color:var(--mut);margin:14px 
 .gateBox{width:100%;max-width:380px}.gateBox h1{text-align:center;font-size:26px;margin:0 0 6px}.gateBox .stats{text-align:center}
 .linkbtn{display:block;margin:16px auto 0;background:none;border:0;color:var(--mut);text-decoration:underline;font-size:14px}
 .chk{display:flex!important;align-items:center;gap:8px;color:var(--fg)!important;font-size:14px!important}.chk input{width:auto!important;margin:0!important}
+
+.foot a{color:var(--mut)}
+.gateBox a,.chk a{color:var(--acc)}
