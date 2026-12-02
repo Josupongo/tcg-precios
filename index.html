@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="TCG Precios">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="stylesheet" href="style.css?v=23">
+<link rel="stylesheet" href="style.css?v=24">
 <title>TCG Precios</title>
 </head>
 <body>
@@ -22,11 +22,13 @@
   <nav>
     <button id="tabSearch" class="tab active">Buscar</button>
     <button id="tabColl" class="tab">Colección <span id="collCount"></span></button>
+    <button id="tabWish" class="tab">Deseos <span id="wishCount"></span></button>
   </nav>
 </header>
 
 <main>
   <section id="viewSearch">
+    <div class="seg"><button type="button" id="modeCards" class="on">Cartas</button><button type="button" id="modeProds">Productos sellados</button></div>
     <form id="searchForm">
       <select id="lang" aria-label="Idioma">
         <option value="es">Español</option>
@@ -44,6 +46,12 @@
     <div id="results" class="grid"></div>
     <button id="moreBtn" class="more" hidden>Ver más</button>
     <p id="searchMsg" class="msg"></p>
+  </section>
+
+  <section id="viewWish" hidden>
+    <p class="stats">Cartas y productos que quieres conseguir. Pulsa ♡ en la búsqueda para añadirlos y pon un precio objetivo: cuando el precio baje de él, saldrá resaltado al abrir la app.</p>
+    <p id="wishMsg" class="msg"></p>
+    <div id="wishList" class="grid"></div>
   </section>
 
   <section id="viewColl" hidden>
@@ -84,7 +92,7 @@
   <span>Versión <b id="appVersion"></b> · <a href="privacidad.html">Privacidad</a> · <a href="terminos.html">Términos</a></span>
   <button id="updateAppBtn" type="button">Buscar actualización de la app</button>
 </footer>
-<script src="config.js?v=23"></script>
-<script src="app.js?v=23"></script>
+<script src="config.js?v=24"></script>
+<script src="app.js?v=24"></script>
 </body>
 </html>

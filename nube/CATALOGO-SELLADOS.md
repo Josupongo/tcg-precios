@@ -1,0 +1,24 @@
+# Catálogo de productos sellados (ETB, blisters, bundles, displays…)
+
+La búsqueda de **Productos sellados** lee el archivo `data/sealed.json`. Se genera con `tools/build-sealed.py`
+a partir de los datos públicos de TCGplayer (copiados en tcgcsv.com), en **USD**, y se convierte a euros con el cambio del día
+(frankfurter.dev, tipos del BCE). Está en inglés: la app traduce términos como ETB, UPC, bundle, display o el nombre de la colección en español.
+
+## Límites que debes conocer
+- Es el precio de **TCGplayer (EE. UU.)** y del producto **en inglés**. En Europa, o en producto en español, el precio real en Cardmarket puede ser distinto.
+- Las preventas (colecciones que aún no han salido) traen precios inflados o provisionales. La app lo avisa.
+- No he comprobado las condiciones de uso de TCGplayer ni de tcgcsv.com para reutilizar estos datos en una app pública. Para uso personal o de un grupo pequeño es poco problema; antes de abrirla al público hay que revisarlo.
+
+## Subir el catálogo a GitHub
+1. En tu repositorio: **Add file > Upload files**.
+2. Arrastra la carpeta **`data`** (con `sealed.json` dentro) junto al resto de archivos. Si no deja arrastrar la carpeta, usa **Add file > Create new file**, escribe `data/sealed.json` como nombre y pega el contenido.
+3. **Commit changes**.
+
+## Que se actualice solo cada día (opcional)
+1. En el repositorio: **Add file > Create new file**.
+2. En el nombre escribe exactamente `.github/workflows/update-sealed.yml` (al escribir las barras se crean las carpetas).
+3. Pega el contenido del archivo `.github/workflows/update-sealed.yml` del zip y pulsa **Commit changes**.
+4. Pestaña **Actions** del repositorio: si pide activarlas, acepta. Pulsa el flujo "Actualizar catalogo de sellados" y **Run workflow** para probarlo.
+5. Tras unos minutos, `data/sealed.json` se actualizará solo cada día. Si falla, mira el aviso rojo en la pestaña Actions.
+
+También puedes pedirme que lo regenere cuando quieras (yo lo hago aquí y te doy el archivo).

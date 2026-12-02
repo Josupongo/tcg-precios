@@ -33,7 +33,8 @@ Datos que trata la app hoy: email, contraseña (cifrada por Supabase), colecció
 - ⬜ **Pokémon**: nombre, cartas e imágenes son de The Pokémon Company / Nintendo / Creatures / Game Freak. Revisar su política de contenido de fans y si permiten mostrar imágenes de cartas en una app. ⚖️
 - ⬜ **TCGdex**: los términos de su web dicen que el contenido va con licencia CC BY-SA 4.0 y la base de datos con MIT; además indican que las imágenes y la información de cartas están licenciadas por The Pokémon Company. Escribir a terms@tcgdex.net para preguntar por uso comercial/abierto y límites de peticiones.
 - ⬜ **Cardmarket**: no pude leer sus términos. Antes de enseñar sus precios en una app pública, revisar cómo permiten reutilizar sus datos (su API oficial tiene condiciones propias). ⚖️
-- ⬜ **TCGplayer**: la app usa sus imágenes cuando TCGdex no tiene la foto. Revisar si lo permiten o quitar ese respaldo.
+- ⬜ **TCGplayer / tcgcsv.com**: la app usa imágenes de TCGplayer cuando TCGdex no tiene la foto, y el catálogo de productos sellados sale de datos de TCGplayer copiados en tcgcsv.com (USD). Revisar las condiciones de uso de ambos para una app pública, o quitar ese respaldo y el catálogo. ⚖️
+- ⬜ **Valores graduados (PSA)**: no hay fuente gratuita automática; hoy los escribe el usuario. Si algún día se quiere automático, hará falta una API de pago (PriceCharting u otra) usada desde un servidor, nunca con la clave dentro de la app.
 - ✅ Aviso de que no hay afiliación con Pokémon, Cardmarket ni TCGplayer (en la política y los términos).
 - 👤 Considera que, si no consigues permiso para los precios o las imágenes, la app pública tendría que funcionar sin ellos (por ejemplo, colección manual con fotos del propio usuario).
 

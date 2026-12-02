@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v23';
+const APP_VERSION = 'v24';
 // Datos: API pública TCGdex (https://tcgdex.dev). Precios de Cardmarket en EUR.
 const API = 'https://api.tcgdex.net/v2';
 const PAGE_SIZE = 24;
@@ -15,11 +15,17 @@ try { coll = JSON.parse(localStorage.getItem(STORE_KEY)) || []; } catch { coll =
 const PROD_KEY = 'tcg-products-v1';
 let prods = [];
 try { prods = JSON.parse(localStorage.getItem(PROD_KEY)) || []; } catch { prods = []; }
+const WISH_KEY = 'tcg-wish-v1', GRADED_KEY = 'tcg-graded-v1';
+let wish = [], graded = [];
+try { wish = JSON.parse(localStorage.getItem(WISH_KEY)) || []; } catch { wish = []; }
+try { graded = JSON.parse(localStorage.getItem(GRADED_KEY)) || []; } catch { graded = []; }
 let applyingSync = false;
 const save = () => {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(coll));
     localStorage.setItem(PROD_KEY, JSON.stringify(prods));
+    localStorage.setItem(WISH_KEY, JSON.stringify(wish));
+    localStorage.setItem(GRADED_KEY, JSON.stringify(graded));
   } catch { alert('No hay espacio para guardar. Pulsa Exportar para tener una copia y quita fotos de productos.'); }
   if (!applyingSync) scheduleSync();
 };
@@ -75,12 +81,16 @@ const priceTxt = (card, vid) => { const p = priceOf(card, vid); return p?.sugg !
 function showTab(name) {
   $('viewSearch').hidden = name !== 'search';
   $('viewColl').hidden = name !== 'coll';
+  $('viewWish').hidden = name !== 'wish';
   $('tabSearch').classList.toggle('active', name === 'search');
   $('tabColl').classList.toggle('active', name === 'coll');
+  $('tabWish').classList.toggle('active', name === 'wish');
   if (name === 'coll') renderColl();
+  if (name === 'wish') { renderWish(); refreshWish(); }
 }
 $('tabSearch').onclick = () => showTab('search');
 $('tabColl').onclick = () => showTab('coll');
+$('tabWish').onclick = () => showTab('wish');
 
 // ---------- Búsqueda ----------
 let searchState = { q: '', lang: 'es', setId: '', page: 1 };
@@ -116,6 +126,7 @@ $('setSel').onchange = () => { hideSug(); $('searchForm').requestSubmit(); };
 $('searchForm').onsubmit = e => {
   e.preventDefault();
   hideSug();
+  if (searchMode === 'prods') { runProdSearch($('q').value.trim()); return; }
   searchState = { q: $('q').value.trim(), lang: $('lang').value, setId: $('setSel').value, page: 1 };
   resetResults();
   if (searchState.setId) openSet();
@@ -142,6 +153,7 @@ async function fetchSuggestions(q) {
   return out.slice(0, 8);
 }
 $('q').addEventListener('input', () => {
+  if (searchMode === 'prods') { hideSug(); return; }
   clearTimeout(sugTimer);
   const q = $('q').value.trim();
   if (q.length < 2) { hideSug(); return; }
@@ -165,6 +177,7 @@ $('q').addEventListener('input', () => {
 });
 $('q').addEventListener('blur', () => setTimeout(hideSug, 200));
 $('moreBtn').onclick = () => {
+  if (searchMode === 'prods') { showMoreProds(); return; }
   if (searchState.setId) showSetCards();
   else { searchState.page++; runSearch(); }
 };
@@ -187,10 +200,13 @@ function renderCardTiles(list, lang) {
     const img = imgUrl(c);
     el.innerHTML = `${img ? `<img loading="lazy" src="${esc(img)}" alt="">` : '<div class="noimg">Cargando…</div>'}
       <div class="nm">${esc(c.name)}</div><div class="sub">${esc(c.id)}</div><div class="pr">…</div>
-      <button type="button" class="addq" aria-label="Añadir a mi colección">+</button>`;
+      <button type="button" class="addq" aria-label="Añadir a mi colección">+</button>
+      <button type="button" class="addw" aria-label="Añadir a mi lista de deseos">♡</button>`;
     el.onclick = () => openCard(c.id, lang);
     const aq = el.querySelector('.addq');
     aq.onclick = e => { e.stopPropagation(); quickAdd(lang, c.id, aq); };
+    const aw = el.querySelector('.addw');
+    aw.onclick = e => { e.stopPropagation(); quickWish(lang, c.id, aw); };
     $('results').appendChild(el);
     tiles.push({ el, id: c.id });
   }
@@ -320,13 +336,14 @@ function openVariantPicker(card, lang) {
     $('sheetContent').innerHTML = `<h2>${esc(card.name)}</h2>
       <p class="stats">${esc(card.set?.name)} · ${esc(card.localId)}<br>Elige la variante que quieres añadir.</p>
       <div class="vlist">${vs.map(v => `<div class="vopt"><span>${esc(variantLabel(v) || 'normal')}${owned(v) ? ` <small class="stats">(tienes ×${owned(v)})</small>` : ''}</span>
-        <span><b>${priceTxt(card, v.variantId)}</b> <button type="button" class="addv" data-v="${esc(v.variantId)}">+</button></span></div>`).join('')}</div>
+        <span><b>${priceTxt(card, v.variantId)}</b> <button type="button" class="addv wv" data-w="${esc(v.variantId)}" aria-label="Lista de deseos">♡</button> <button type="button" class="addv" data-v="${esc(v.variantId)}">+</button></span></div>`).join('')}</div>
       <button class="ghost" id="vpMore" type="button">Ver ficha completa (precio pagado, cantidad…)</button>`;
-    document.querySelectorAll('.addv').forEach(b => b.onclick = () => {
+    document.querySelectorAll('.addv[data-v]').forEach(b => b.onclick = () => {
       addCardToColl(card, lang, b.dataset.v);
       toast(`Añadida: ${card.name}`);
       draw();
     });
+    document.querySelectorAll('.addv[data-w]').forEach(b => b.onclick = () => addWishCard(card, lang, b.dataset.w));
     $('vpMore').onclick = () => openCard(card.id, lang);
   };
   openSheet('');
@@ -378,6 +395,7 @@ async function openCard(id, lang) {
           <tr><td>Media 1 día</td><td>${eur(p?.avg1)}</td></tr>
         </table>` : ''}
         <p class="stats">Variante elegida (toca otra para cambiar).${p?.updated ? ' Actualizado: ' + new Date(p.updated).toLocaleDateString('es-ES') : ''}</p>
+        ${gradedBox(lang, card.id, card.name, card.set?.name, card.localId)}
         <div class="vlist">${variants.map(v => `<button class="vopt ${v.variantId === sel ? 'sel' : ''}" data-v="${esc(v.variantId)}"><span>${esc(variantLabel(v) || 'normal')}</span><b>${priceTxt(card, v.variantId)}</b></button>`).join('')}</div>
         <div class="form">
           <p class="stats">Si salió de un sobre, déjalo vacío (cuenta 0 €). Si quieres, pon lo que te costó el sobre repartido entre sus cartas.</p>
@@ -387,6 +405,7 @@ async function openCard(id, lang) {
           ${p?.sugg != null ? `<button type="button" class="ghost" id="useSugg">Usar precio sugerido (${eur(p.sugg)})</button>` : `<label>Valor actual por carta (€) · sin precio automático<input id="buyManual" type="text" inputmode="decimal" placeholder="ej. 5" value="${esc(form.manual)}"></label>`}
         </div>
         <button class="primary" id="addBtn">Añadir a mi colección</button>
+        <button class="ghost" id="wishBtn" type="button">♡ Añadir a mi lista de deseos</button>
         <p class="msg">Precios de Cardmarket en EUR, vía TCGdex, sin distinguir estado ni vendedor. El <b>sugerido</b> es una media ponderada de las ventas medias de 1, 7 y 30 días (más peso a 7 días). Es una estimación, no el precio de una venta concreta.</p>`;
       document.querySelectorAll('.vopt').forEach(b => b.onclick = () => { sel = b.dataset.v; draw(); });
       for (const [id, k] of [['buyQty', 'qty'], ['buyCost', 'cost'], ['buyDate', 'date'], ['buyManual', 'manual']]) {
@@ -398,6 +417,10 @@ async function openCard(id, lang) {
         addCardToColl(card, lang, sel, qty, cost, date, parseNum(form.manual));
         $('addBtn').textContent = 'Añadida ✓';
       };
+      $('wishBtn').onclick = () => addWishCard(card, lang, sel);
+      bindGraded(lang, card.id);
+      const bigImg = document.querySelector('.detail img');
+      if (bigImg) { bigImg.style.cursor = 'zoom-in'; bigImg.onclick = () => openLightbox(bigImg.currentSrc || bigImg.src); }
     };
     draw();
   } catch {
@@ -467,16 +490,20 @@ function purchaseHtml(c) {
     <button class="danger" id="ecDel" style="margin-top:8px">Quitar de mi colección</button></div>`;
 }
 async function openCardChart(c) {
-  const head = `<h2>${esc(c.name)}</h2><p class="stats">${esc(c.set)} · ${LANGS[c.lang]} · ${esc(c.variant)}</p>`;
-  openSheet(head + '<p class="msg">Cargando…</p>');
+  const head0 = `<h2>${esc(c.name)}</h2><p class="stats">${esc(c.set)} · ${LANGS[c.lang]} · ${esc(c.variant)}</p>`;
+  openSheet(head0 + '<p class="msg">Cargando…</p>');
   let card = null;
   try { card = await getCard(c.lang, c.id); } catch {}
+  const bigSrc = c.photo || (card ? cardImage(card, 'high') : null) || c.image;
+  const fb = card ? tcgpImg(tcgpId(card)) : null;
+  const head = `${bigSrc ? `<img class="sheetImg" src="${esc(bigSrc)}" alt="" ${fb ? `onerror="this.onerror=null;this.src='${esc(fb)}'"` : ''}>` : ''}${head0}`;
   const vs = card ? cardVariants(card) : [];
   const owned = v => coll.find(x => x.key === `${c.lang}:${c.id}:${v.variantId}`)?.qty || 0;
   const link = card && priceOf(card, c.variantId)?.idProduct
     ? `<a class="cmlink" href="https://www.cardmarket.com/es/Pokemon/Products?idProduct=${encodeURIComponent(priceOf(card, c.variantId).idProduct)}" target="_blank" rel="noopener">Ver en Cardmarket ↗</a>` : '';
   $('sheetContent').innerHTML = `${head}${link}
     ${purchaseHtml(c)}
+    ${gradedBox(c.lang, c.id, c.name, c.set, String(c.id).split('-').pop())}
     ${vs.length > 1 ? `<h3>Variantes de esta carta</h3><div class="vlist">${vs.map(v => `<div class="vopt"><span>${esc(variantLabel(v) || 'normal')}${owned(v) ? ` <small class="stats">(tienes ×${owned(v)})</small>` : ''}</span>
       <span><b>${priceTxt(card, v.variantId)}</b> <button type="button" class="addv" data-v="${esc(v.variantId)}">+</button></span></div>`).join('')}</div>` : ''}`;
   document.querySelectorAll('.addv').forEach(b => b.onclick = () => {
@@ -484,6 +511,9 @@ async function openCardChart(c) {
     toast(`Añadida: ${card.name}`);
     openCardChart(c);
   });
+  bindGraded(c.lang, c.id);
+  const si = document.querySelector('.sheetImg');
+  if (si) si.onclick = () => openLightbox(si.currentSrc || si.src);
   $('ecSave').onclick = () => {
     const v = parseNum($('ecCost').value);
     if (v == null) { c.costQty = 0; c.costTotal = 0; } else { c.costQty = c.qty; c.costTotal = v * c.qty; }
@@ -640,6 +670,7 @@ function renderColl() {
           : `<div class="pl sg"><span>Valor (tú)</span><b>${c.manual != null ? eur(c.manual) : 'sin valor'}</b></div><div class="pl"><span>Sin precio automático</span></div>`}
           ${d != null ? `<div class="pl"><span>Cambio</span><b><span class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${Math.abs(d).toFixed(1)}%</span></b></div>` : ''}
           ${costBlock}
+          ${(() => { const g = gradedItem(c.lang, c.id); return g && (g.v10 != null || g.v9 != null) ? `<div class="pl sep"><span>PSA 10 · 9</span><b>${g.v10 != null ? eur(g.v10) : '—'} · ${g.v9 != null ? eur(g.v9) : '—'}</b></div>` : ''; })()}
           <div class="pl tot"><span>Total</span><b>${eur((cur(c) ?? 0) * c.qty)}</b></div>
         </div>
         <div class="qty" style="justify-content:center"><button data-a="-">−</button><span>${c.qty}</span><button data-a="+">+</button></div>`;
@@ -712,7 +743,8 @@ function openProduct(p) {
       <label>Idioma<select id="pLang">${langs.map(l => `<option ${l === d.lang ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label>Cantidad<input id="pQty" type="number" min="1" inputmode="numeric" value="${d.qty}"></label>
       <label>Precio pagado por unidad (€)<input id="pCost" type="text" inputmode="decimal" value="${uc != null ? numStr(uc) : ''}" placeholder="vacío = regalo / de sobre (0 €)"></label>
-      <label>Valor actual por unidad (€) · lo pones tú<input id="pValue" type="text" inputmode="decimal" value="${d.value != null ? numStr(d.value) : ''}" placeholder="ej. 70"></label>
+      ${d.autoValue ? '<p class="stats">Este valor se actualiza solo desde el catálogo (precio de TCGplayer en USD convertido a euros). Si lo cambias a mano, dejará de actualizarse.</p>' : ''}
+      <label>Valor actual por unidad (€) · ${d.autoValue ? 'automático' : 'lo pones tú'}<input id="pValue" type="text" inputmode="decimal" value="${d.value != null ? numStr(d.value) : ''}" placeholder="ej. 70"></label>
       <label>Fecha de compra<input id="pDate" type="date" value="${esc(d.date || today())}"></label>
       <label>Notas<input id="pNote" type="text" value="${esc(d.note)}" placeholder="sellado, dónde lo compré…"></label>
       <label>Foto<input id="pPhoto" type="file" accept="image/*"></label>
@@ -721,7 +753,7 @@ function openProduct(p) {
     <button type="button" class="ghost" id="pCm">Buscar precio en Cardmarket ↗</button>
     <button class="primary" id="pSave">Guardar</button>
     ${isNew ? '' : '<button class="ghost" id="pSell">Vender en Wallapop</button><button class="danger" id="pDel" style="margin-top:8px">Eliminar producto</button>'}
-    <p class="msg">Los productos sellados no tienen precio automático: el valor actual lo actualizas tú a mano, mirando Cardmarket.</p>`);
+    <p class="msg">Si lo añades desde la búsqueda de productos, el valor sale del catálogo; si lo creas a mano, lo actualizas tú mirando Cardmarket.</p>`);
   $('pPhoto').onchange = async e => {
     const f = e.target.files[0];
     if (!f) return;
@@ -732,6 +764,7 @@ function openProduct(p) {
     const name = $('pName').value.trim();
     if (!name) { alert('Ponle un nombre al producto.'); return; }
     const qty = Math.max(1, parseInt($('pQty').value, 10) || 1), cost = parseNum($('pCost').value), val = parseNum($('pValue').value);
+    if (d.autoValue && val !== (p ? p.value : null)) d.autoValue = false;   // si tú cambias el valor, deja de ser automático
     Object.assign(d, { name, type: $('pType').value, lang: $('pLang').value, qty, value: val, date: $('pDate').value || today(), note: $('pNote').value.trim() });
     if (cost == null) { d.costQty = 0; d.costTotal = 0; } else { d.costQty = qty; d.costTotal = cost * qty; }
     if (isNew) prods.push(d); else Object.assign(p, d);
@@ -789,7 +822,7 @@ $('chartBtn').onclick = openTotalChart;
 
 // ---------- Exportar / importar (copia y paso entre dispositivos) ----------
 $('exportBtn').onclick = () => {
-  const blob = new Blob([JSON.stringify({ app: 'tcg-precios', version: 2, cards: coll, products: prods }, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ app: 'tcg-precios', version: 3, cards: coll, products: prods, wishes: wish, graded }, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'coleccion-tcg.json';
@@ -808,7 +841,9 @@ $('importFile').onchange = async e => {
       if (ex) ex.qty = Math.max(ex.qty, it.qty); else coll.push(it);
     }
     for (const it of products) if (!prods.find(x => x.id === it.id)) prods.push(it);
-    save(); renderColl();
+    for (const it of (Array.isArray(raw) ? [] : (raw.wishes || []))) if (it.key && !wish.find(x => x.key === it.key)) wish.push(it);
+    for (const it of (Array.isArray(raw) ? [] : (raw.graded || []))) if (it.key && !graded.find(x => x.key === it.key)) graded.push(it);
+    save(); renderColl(); wishCount();
     $('refreshMsg').textContent = 'Colección importada.';
   } catch { $('refreshMsg').textContent = 'Archivo no válido.'; }
   e.target.value = '';
@@ -846,11 +881,16 @@ const cardHash = c => hashOf(pick(c, CARD_USER));
 const prodHash = p => hashOf(Object.fromEntries(Object.keys(p).sort().map(k => [k, p[k]])));
 
 // Fusión de dos copias (función pura, la misma lógica en todos los dispositivos).
-function mergeCard(L, R) {
+const mergeSplit = (userF, marketF) => (L, R) => {
   const base = (R._m || 0) >= (L._m || 0) ? R : L;       // lo que tú editas: gana la edición más reciente
   const mk = (R.updated || 0) > (L.updated || 0) ? R : L; // precios: gana el dato más reciente
-  return { ...pick(base, CARD_USER), ...pick(mk, CARD_MARKET), _m: Math.max(L._m || 0, R._m || 0) };
-}
+  return { ...pick(base, userF), ...pick(mk, marketF), _m: Math.max(L._m || 0, R._m || 0) };
+};
+const mergeCard = mergeSplit(CARD_USER, CARD_MARKET);
+const WISH_USER = ['key', 'kind', 'id', 'lang', 'variantId', 'variant', 'name', 'set', 'catId', 'type', 'group', 'target', 'note', 'added'];
+const WISH_MARKET = ['image', 'price', 'sugg', 'low', 'trend', 'updated'];
+const mergeWish = mergeSplit(WISH_USER, WISH_MARKET);
+const wishHash = w => hashOf(pick(w, WISH_USER));
 const mergeProd = (L, R) => ({ ...((R._m || 0) >= (L._m || 0) ? R : L), _m: Math.max(L._m || 0, R._m || 0) });
 function mergeLists(L, R, keyFn, mergeItem, prefix, tombs) {
   const map = new Map();
@@ -876,9 +916,11 @@ function mergeDocs(local, remote) {
   for (const k of Object.keys(local.tombs || {})) tombs[k] = Math.max(tombs[k] || 0, local.tombs[k]);
   const cards = mergeLists(local.cards, remote.cards || [], c => c.key, mergeCard, 'c:', tombs);
   const products = mergeLists(local.products, remote.products || [], p => p.id, mergeProd, 'p:', tombs);
+  const wishes = mergeLists(local.wishes || [], remote.wishes || [], w => w.key, mergeWish, 'w:', tombs);
+  const gradedL = mergeLists(local.graded || [], remote.graded || [], g => g.key, mergeProd, 'g:', tombs);
   const limit = Date.now() - 90 * 86400000;
   for (const k of Object.keys(tombs)) if (tombs[k] < limit) delete tombs[k];
-  return { v: 2, cards, products, tombs, totalHist: mergeHist(local.totalHist, remote.totalHist) };
+  return { v: 3, cards, products, wishes, graded: gradedL, tombs, totalHist: mergeHist(local.totalHist, remote.totalHist) };
 }
 
 // Detecta qué ha cambiado en este dispositivo desde la última sincronización.
@@ -889,12 +931,17 @@ function stamp(meta) {
   for (const p of prods) { seenP.add(p.id); const h = prodHash(p); if (!meta.p[p.id] || meta.p[p.id].h !== h) meta.p[p.id] = { h, m: now }; }
   for (const k of Object.keys(meta.c)) if (!seenC.has(k)) { meta.tomb['c:' + k] = now; delete meta.c[k]; }
   for (const k of Object.keys(meta.p)) if (!seenP.has(k)) { meta.tomb['p:' + k] = now; delete meta.p[k]; }
+  const seenW = new Set(), seenG = new Set();
+  for (const w of wish) { seenW.add(w.key); const h = wishHash(w); if (!meta.w[w.key] || meta.w[w.key].h !== h) meta.w[w.key] = { h, m: now }; }
+  for (const g of graded) { seenG.add(g.key); const h = prodHash(g); if (!meta.g[g.key] || meta.g[g.key].h !== h) meta.g[g.key] = { h, m: now }; }
+  for (const k of Object.keys(meta.w)) if (!seenW.has(k)) { meta.tomb['w:' + k] = now; delete meta.w[k]; }
+  for (const k of Object.keys(meta.g)) if (!seenG.has(k)) { meta.tomb['g:' + k] = now; delete meta.g[k]; }
 }
-const emptyMeta = () => ({ uid: session?.uid || null, c: {}, p: {}, tomb: {} });
+const emptyMeta = () => ({ uid: session?.uid || null, c: {}, p: {}, w: {}, g: {}, tomb: {} });
 function loadMeta() {
   const m = readJSON(META_KEY, null);
   if (!m || m.uid !== (session?.uid || null)) return emptyMeta();
-  return { c: m.c || {}, p: m.p || {}, tomb: m.tomb || {}, uid: m.uid };
+  return { c: m.c || {}, p: m.p || {}, w: m.w || {}, g: m.g || {}, tomb: m.tomb || {}, uid: m.uid };
 }
 
 // --- llamadas a Supabase ---
@@ -940,22 +987,27 @@ async function syncNow() {
       const row = rows[0] || null;
       // En la primera sincronización, lo que ya está en la nube manda sobre una copia local antigua.
       const inCloudC = new Set((row?.data?.cards || []).map(c => c.key)), inCloudP = new Set((row?.data?.products || []).map(p => p.id));
+      const inCloudW = new Set((row?.data?.wishes || []).map(w => w.key)), inCloudG = new Set((row?.data?.graded || []).map(g => g.key));
       const local = {
         cards: coll.map(c => ({ ...c, _m: fresh && inCloudC.has(c.key) ? 0 : meta.c[c.key].m })),
         products: prods.map(p => ({ ...p, _m: fresh && inCloudP.has(p.id) ? 0 : meta.p[p.id].m })),
+        wishes: wish.map(w => ({ ...w, _m: fresh && inCloudW.has(w.key) ? 0 : meta.w[w.key].m })),
+        graded: graded.map(g => ({ ...g, _m: fresh && inCloudG.has(g.key) ? 0 : meta.g[g.key].m })),
         tombs: meta.tomb, totalHist
       };
       const merged = mergeDocs(local, row?.data || {});
       // aplica lo fusionado en este dispositivo
-      meta.c = {}; meta.p = {};
+      meta.c = {}; meta.p = {}; meta.w = {}; meta.g = {};
       coll = merged.cards.map(c => { const { _m, ...it } = c; meta.c[it.key] = { h: cardHash(it), m: _m || 0 }; return it; });
       prods = merged.products.map(p => { const { _m, ...it } = p; meta.p[it.id] = { h: prodHash(it), m: _m || 0 }; return it; });
+      wish = merged.wishes.map(w => { const { _m, ...it } = w; meta.w[it.key] = { h: wishHash(it), m: _m || 0 }; return it; });
+      graded = merged.graded.map(g => { const { _m, ...it } = g; meta.g[it.key] = { h: prodHash(it), m: _m || 0 }; return it; });
       meta.tomb = merged.tombs; meta.uid = session.uid;
       totalHist = merged.totalHist;
       localStorage.setItem(META_KEY, JSON.stringify(meta));
       localStorage.setItem(TOTAL_KEY, JSON.stringify(totalHist));
       applyingSync = true; save(); applyingSync = false;
-      renderTotals(); if (!$('viewColl').hidden) renderColl();
+      renderTotals(); if (!$('viewColl').hidden) renderColl(); if (!$('viewWish').hidden) renderWish();
       // sube; si otro dispositivo se ha adelantado, repite
       const body = { data: merged, updated_at: new Date().toISOString() };
       let ok;
@@ -1075,7 +1127,9 @@ function showGate() {
 async function startFlow() {
   if (session) await syncNow();   // primero trae lo de tus otros dispositivos
   idleStatus();
-  if (coll.length || prods.length) { if ($('viewColl').hidden) showTab('coll'); refreshPrices(); }
+  wishCount();
+  if (coll.length || prods.length) { if ($('viewColl').hidden && $('viewWish').hidden) showTab('coll'); refreshPrices(); }
+  refreshCatalogValues(); if (wish.length) refreshWish();
 }
 $('accBtn').onclick = openAccount;
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });
@@ -1267,6 +1321,291 @@ function openScanner() {
   for (const id of ['scanCam', 'scanGal']) $(id).onchange = e => { const f = e.target.files[0]; if (f) scanFile(f); e.target.value = ''; };
 }
 $('scanBtn').onclick = openScanner;
+
+// ---------- Valor graduado (PSA): lo escribes tú ----------
+const gradedItem = (lang, id) => graded.find(g => g.key === `${lang}:${id}`) || null;
+function gradedBox(lang, id, name, setName, num) {
+  const g = gradedItem(lang, id) || {};
+  const f = v => (v != null ? numStr(v) : '');
+  const q = encodeURIComponent(`${name} ${num} ${setName || ''} pokemon`.trim());
+  return `<div class="sugbox gradedBox"><div class="stats"><b>Valor graduado (PSA)</b> · lo escribes tú</div>
+    <div class="gradeGrid">${[10, 9, 8, 7].map(n => `<label>PSA ${n}<input data-g="${n}" type="text" inputmode="decimal" value="${f(g['v' + n])}" placeholder="€"></label>`).join('')}</div>
+    <button class="ghost gSave" type="button">Guardar valores PSA</button>
+    <p class="stats">${g.updated ? `Guardado el ${new Date(g.updated).toLocaleDateString('es-ES')}. ` : ''}No he encontrado una fuente gratuita y automática de precios de cartas graduadas. Mira las últimas ventas y apunta aquí lo que veas:</p>
+    <a class="cmlink" target="_blank" rel="noopener" href="https://www.ebay.es/sch/i.html?_nkw=${encodeURIComponent(`${name} ${num} PSA`)}&LH_Sold=1&LH_Complete=1">Ventas recientes en eBay ↗</a>
+    <a class="cmlink" target="_blank" rel="noopener" href="https://www.pricecharting.com/search-products?type=prices&q=${q}">PriceCharting ↗</a></div>`;
+}
+function bindGraded(lang, id) {
+  const box = document.querySelector('.gradedBox');
+  if (!box) return;
+  box.querySelector('.gSave').onclick = () => {
+    const vals = {};
+    box.querySelectorAll('input[data-g]').forEach(i => { vals['v' + i.dataset.g] = parseNum(i.value); });
+    const key = `${lang}:${id}`;
+    graded = graded.filter(g => g.key !== key);
+    if (Object.values(vals).some(v => v != null)) graded.push({ key, ...vals, updated: Date.now() });
+    save(); if (!$('viewColl').hidden) renderColl();
+    box.querySelector('.gSave').textContent = 'Guardado ✓';
+  };
+}
+function openLightbox(src) {
+  const d = document.createElement('div');
+  d.className = 'lightbox';
+  d.innerHTML = `<img src="${esc(src)}" alt="">`;
+  d.onclick = () => d.remove();
+  document.body.appendChild(d);
+}
+
+// ---------- Catálogo de productos sellados (ETB, blisters, displays…) ----------
+// Datos de TCGplayer (USD) que se guardan en data/sealed.json y se convierten a euros con un cambio aproximado.
+let catalog = null;
+async function loadCatalog() {
+  if (catalog) return catalog;
+  const r = await fetch('data/sealed.json', { cache: 'no-cache' });
+  if (!r.ok) throw new Error('No se encuentra data/sealed.json: súbelo a GitHub junto a index.html.');
+  const doc = await r.json();
+  const clean = t => norm(t).replace(/[-_]/g, ' ').replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ');
+  for (const x of doc.items) x._h = clean(x.n + ' ' + x.g);
+  doc.byId = new Map(doc.items.map(x => [x.i, x]));
+  catalog = doc;
+  return doc;
+}
+const catImg = (id, big) => `https://tcgplayer-cdn.tcgplayer.com/product/${id}_${big ? 'in_400x400' : '200w'}.jpg`;
+const catEur = usd => (usd == null ? null : Math.round(usd * catalog.usdEur * 100) / 100);
+const isFuture = it => it.d && it.d > today();
+const PROD_SYN = [
+  [/\bbooster box\b/g, 'booster box'], [/\bbooster bundle\b/g, 'booster bundle'],
+  [/\bcaja(?: de)? entrenador elite\b|\bcaja elite\b|\betbs?\b/g, 'elite trainer box'],
+  [/\bcoleccion ultra premium\b|\bultra premium(?: collection)?\b|\bupc\b/g, 'ultra premium collection'],
+  [/\bcaja de sobres\b|\bdisplays?\b/g, 'booster box'],
+  [/\bpack de sobres\b|\bbundles?\b/g, 'booster bundle'],
+  [/\bblisters?\b/g, 'blister'],
+  [/\bsobres?\b|\bboosters?\b/g, 'booster pack'],
+  [/\blatas?\b/g, 'tin'], [/\bmazos?\b/g, 'deck'], [/\bcolecciones\b|\bcoleccion\b/g, 'collection']
+];
+async function translateSetNames(n) {   // "llamas espectrales" -> "phantasmal flames" (los productos están en inglés)
+  try {
+    if (!setList.es) setList.es = (await api('/es/sets')).reverse();
+    if (!setList.en) setList.en = (await api('/en/sets')).reverse();
+  } catch { return n; }
+  const en = new Map(setList.en.map(st => [st.id, norm(st.name)]));
+  const pairs = setList.es.map(st => [norm(st.name), en.get(st.id)]).filter(([a, b]) => a && b && a !== b).sort((x, y) => y[0].length - x[0].length);
+  for (const [a, b] of pairs) if (n.includes(a)) return n.replace(a, b);
+  return n;
+}
+function expandProdQuery(q) {   // "etb" -> "elite trainer box" (como una sola expresión, para exigir que salga junta)
+  let n = norm(q).replace(/[-_]/g, ' ').replace(/[^a-z0-9\s']/g, ' ').replace(/\s+/g, ' ').trim();
+  const keep = [];
+  for (const [re, rep] of PROD_SYN) n = n.replace(re, () => { keep.push(rep); return ` \u0001${keep.length - 1}\u0001 `; });
+  return n.replace(/'/g, '').split(/\s+/).filter(Boolean).map(t => {
+    const m = t.match(/^\u0001(\d+)\u0001$/);
+    return m ? { t: keep[+m[1]], syn: true } : { t, syn: false };   // syn = es un tipo de producto (etb, blister…)
+  });
+}
+let searchMode = 'cards', prodResults = [], prodShown = 0;
+function setSearchMode(m) {
+  searchMode = m;
+  $('modeCards').classList.toggle('on', m === 'cards');
+  $('modeProds').classList.toggle('on', m === 'prods');
+  $('searchForm').classList.toggle('prodMode', m === 'prods');
+  $('q').placeholder = m === 'prods' ? 'ETB, blister, bundle, UPC… (ej. ETB Llamas Espectrales)' : 'Nombre de la carta (ej. Gengar). Vacío = toda la colección';
+  hideSug(); resetResults(); prodResults = [];
+}
+$('modeCards').onclick = () => setSearchMode('cards');
+$('modeProds').onclick = () => setSearchMode('prods');
+async function runProdSearch(q) {
+  resetResults();
+  $('searchMsg').textContent = 'Buscando…';
+  try {
+    const cat = await loadCatalog();
+    const terms = expandProdQuery(await translateSetNames(norm(q)));   // palabras y expresiones
+    const rank = x => (x.t === 'Otro' ? 2 : 0) + (isFuture(x) ? 1 : 0);   // primero lo ya publicado y no "case"; luego preventas y cajas de cartón
+    const search = list => (list.length ? cat.items.filter(x => list.every(t => x._h.includes(t.t))) : cat.items.slice(0, 80));
+    let found = search(terms), relaxed = false;
+    if (!found.length && terms.some(t => t.syn) && terms.some(t => !t.syn)) { found = search(terms.filter(t => !t.syn)); relaxed = found.length > 0; }
+    const tokens = terms;
+    prodResults = found.map((x, i) => [x, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(a => a[0]);
+    prodShown = 0;
+    if (!prodResults.length) { $('searchMsg').textContent = 'Sin resultados. Prueba con menos palabras (ej. "etb", "blister", el nombre de la colección).'; return; }
+    $('searchMsg').textContent = `${relaxed ? 'No hay ese tipo de producto para esa colección; te enseño todo lo de la colección. ' : ''}${tokens.length ? prodResults.length + ' productos' : 'Últimos productos del catálogo'} · precios de TCGplayer (EE. UU., USD) convertidos a euros. Catálogo actualizado el ${String(cat.updated).slice(0, 10)}.`;
+    showMoreProds();
+  } catch (e) { $('searchMsg').textContent = e.message || 'No se pudo cargar el catálogo.'; }
+}
+function showMoreProds() {
+  const chunk = prodResults.slice(prodShown, prodShown + 24);
+  prodShown += chunk.length;
+  for (const it of chunk) {
+    const el = document.createElement('div');
+    el.className = 'card resCard prodCard';
+    el.setAttribute('role', 'button');
+    el.innerHTML = `<img loading="lazy" src="${esc(catImg(it.i))}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg',textContent:'Sin imagen'}))">
+      <div class="nm">${esc(it.n)}</div><div class="sub"><b class="setname">${esc(it.g)}</b><br>${esc(it.t)}${isFuture(it) ? ' · aún no ha salido' : ''}</div>
+      <div class="pr"><div class="pl sg"><span>Mercado ≈</span><b>${eur(catEur(it.p))}</b></div>
+        <div class="pl"><span>Desde ≈</span><b>${eur(catEur(it.l))}</b></div>
+        <div class="pl"><span>USD</span><b>${it.p.toFixed(2)} $</b></div></div>
+      <button type="button" class="addq" aria-label="Añadir a mis productos">+</button>
+      <button type="button" class="addw" aria-label="Añadir a mi lista de deseos">♡</button>`;
+    el.onclick = () => openCatalogItem(it);
+    el.querySelector('.addq').onclick = e => { e.stopPropagation(); addCatalogProduct(it); toast(`Añadido: ${it.n}`); };
+    el.querySelector('.addw').onclick = e => { e.stopPropagation(); addWishProd(it); };
+    $('results').appendChild(el);
+  }
+  $('moreBtn').hidden = prodShown >= prodResults.length;
+}
+function newProduct(o) {
+  const qty = o.qty || 1, date = o.date || today();
+  return { id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: o.name, type: o.type || PROD_TYPES[0], lang: o.lang || 'en', qty,
+    costTotal: o.cost != null ? o.cost * qty : 0, costQty: o.cost != null ? qty : 0, value: o.value ?? null, autoValue: !!o.catId, catId: o.catId || null,
+    date, note: '', photo: o.photo || null, buys: [{ date, qty, cost: o.cost ?? null }] };
+}
+function addCatalogProduct(it, qty = 1, cost = null, date = today()) {
+  const ex = prods.find(p => p.catId === it.i);
+  if (ex) {
+    ex.qty += qty;
+    if (cost != null) { ex.costTotal = (ex.costTotal || 0) + cost * qty; ex.costQty = (ex.costQty || 0) + qty; }
+    (ex.buys = ex.buys || []).push({ date, qty, cost });
+  } else prods.push(newProduct({ name: it.n, type: it.t, qty, cost, date, value: catEur(it.p), catId: it.i, photo: catImg(it.i, true) }));
+  save(); renderTotals(); if (!$('viewColl').hidden) renderColl();
+}
+function openCatalogItem(it) {
+  const form = { qty: '1', cost: '', date: today() };
+  openSheet(`<div class="detail"><img class="sheetImgSm" src="${esc(catImg(it.i, true))}" alt="">
+      <div><h2>${esc(it.n)}</h2><div class="stats">${esc(it.g)}<br>${esc(it.t)}${it.d ? ' · ' + esc(it.d) : ''}${isFuture(it) ? ' (aún no ha salido: precio de preventa)' : ''}</div></div></div>
+    <table class="ptable"><tr class="main"><td>Mercado (TCGplayer) ≈</td><td>${eur(catEur(it.p))}</td></tr>
+      <tr><td>Oferta más barata ≈</td><td>${eur(catEur(it.l))}</td></tr><tr><td>Precio en USD</td><td>${it.p.toFixed(2)} $</td></tr></table>
+    <p class="stampnote">Es el precio de TCGplayer (EE. UU., producto en inglés) pasado a euros con el cambio de la fecha del catálogo. En Europa, o si tu producto está en español, el precio real puede ser distinto: compruébalo en Cardmarket.</p>
+    <div class="form">
+      <label>Cantidad<input id="cpQty" type="number" min="1" inputmode="numeric" value="1"></label>
+      <label>Precio pagado por unidad (€) · vacío = regalo (0 €)<input id="cpCost" type="text" inputmode="decimal"></label>
+      <label>Fecha de compra<input id="cpDate" type="date" value="${today()}"></label></div>
+    <button class="primary" id="cpAdd">Añadir a mis productos</button>
+    <button class="ghost" id="cpWish" type="button">♡ Añadir a mi lista de deseos</button>
+    <a class="cmlink" target="_blank" rel="noopener" href="https://www.cardmarket.com/es/Pokemon/Products/Search?searchString=${encodeURIComponent(it.n)}">Buscar en Cardmarket ↗</a>
+    <a class="cmlink" target="_blank" rel="noopener" href="https://www.tcgplayer.com/product/${it.i}">Ver en TCGplayer ↗</a>`);
+  const si = document.querySelector('.sheetImgSm'); if (si) si.onclick = () => openLightbox(si.src);
+  $('cpAdd').onclick = () => {
+    addCatalogProduct(it, Math.max(1, parseInt($('cpQty').value, 10) || 1), parseNum($('cpCost').value), $('cpDate').value || today());
+    $('cpAdd').textContent = 'Añadido ✓';
+  };
+  $('cpWish').onclick = () => addWishProd(it);
+}
+// Los productos del catálogo con valor automático se actualizan al abrir la app
+async function refreshCatalogValues() {
+  if (!prods.some(p => p.catId && p.autoValue) && !wish.some(w => w.kind === 'prod')) return;
+  try {
+    const cat = await loadCatalog();
+    let changed = false;
+    for (const p of prods) {
+      const it = p.catId && p.autoValue ? cat.byId.get(p.catId) : null;
+      if (it) { const v = catEur(it.p); if (v !== p.value) { p.value = v; changed = true; } }
+    }
+    for (const w of wish) {
+      const it = w.kind === 'prod' ? cat.byId.get(w.catId) : null;
+      if (it) { const v = catEur(it.p); if (v !== w.price) { w.price = v; w.low = catEur(it.l); w.updated = Date.now(); changed = true; } }
+    }
+    if (changed) { save(); renderTotals(); if (!$('viewColl').hidden) renderColl(); if (!$('viewWish').hidden) renderWish(); }
+  } catch {}
+}
+
+// ---------- Lista de deseos ----------
+const wishCount = () => { const el = $('wishCount'); if (el) el.textContent = wish.length ? `(${wish.length})` : ''; };
+function addWishCard(card, lang, variantId) {
+  const vs = cardVariants(card), v = vs.find(x => x.variantId === variantId) || vs[0];
+  const key = `wc:${lang}:${card.id}:${v.variantId}`;
+  if (wish.find(w => w.key === key)) { toast('Ya está en tu lista de deseos'); return; }
+  const p = priceOf(card, v.variantId);
+  wish.push({ key, kind: 'card', id: card.id, lang, variantId: v.variantId, variant: variantLabel(v) || 'normal', name: card.name, set: card.set?.name || '',
+    image: cardImage(card), target: null, note: '', added: today(), price: p?.value ?? null, sugg: p?.sugg ?? null, low: p?.low ?? null, trend: p?.trend ?? null, updated: Date.now() });
+  save(); wishCount(); toast(`♡ ${card.name}: añadida a deseos`);
+}
+async function addWishProd(it) {
+  const key = `wp:${it.i}`;
+  if (wish.find(w => w.key === key)) { toast('Ya está en tu lista de deseos'); return; }
+  await loadCatalog();
+  wish.push({ key, kind: 'prod', catId: it.i, name: it.n, type: it.t, group: it.g, image: catImg(it.i), target: null, note: '', added: today(), price: catEur(it.p), low: catEur(it.l), updated: Date.now() });
+  save(); wishCount(); toast(`♡ ${it.n}: añadido a deseos`);
+}
+async function quickWish(lang, id, btn) {
+  btn.disabled = true;
+  try {
+    const card = await getCard(lang, id), vs = cardVariants(card);
+    if (vs.length === 1) { addWishCard(card, lang, vs[0].variantId); btn.textContent = '♥'; setTimeout(() => { btn.textContent = '♡'; }, 1200); }
+    else openVariantPicker(card, lang);
+  } catch { toast('No se pudo añadir. Inténtalo de nuevo.'); }
+  btn.disabled = false;
+}
+const wishCur = w => (w.kind === 'card' ? (w.sugg ?? w.price) : w.price);
+const wishDeal = w => w.target != null && wishCur(w) != null && wishCur(w) <= w.target;
+function renderWish() {
+  wishCount();
+  const box = $('wishList');
+  if (!wish.length) { box.className = ''; box.innerHTML = '<p class="msg">Aún no tienes nada en deseos. Pulsa ♡ en una carta o producto de la búsqueda.</p>'; return; }
+  box.className = 'grid';
+  box.innerHTML = '';
+  const dealN = wish.filter(wishDeal).length;
+  $('wishMsg').textContent = dealN ? `${dealN} por debajo de tu precio objetivo.` : '';
+  for (const w of [...wish].sort((a, b) => (wishDeal(b) - wishDeal(a)) || String(b.added).localeCompare(String(a.added)))) {
+    const el = document.createElement('div');
+    el.className = 'card collcard' + (wishDeal(w) ? ' deal' : '');
+    el.innerHTML = `${w.image ? `<img loading="lazy" src="${esc(w.image)}" alt="">` : '<div class="noimg">Sin imagen</div>'}
+      ${wishDeal(w) ? '<div class="dealTag">¡Por debajo de tu objetivo!</div>' : ''}
+      <div class="nm">${esc(w.name)}</div>
+      <div class="sub"><b class="setname">${esc(w.kind === 'card' ? w.set : w.group)}</b><br>${esc(w.kind === 'card' ? `${LANGS[w.lang]} · ${w.variant}` : w.type)}</div>
+      <div class="pr">${w.kind === 'card'
+        ? `<div class="pl"><span>Desde</span><b>${eur(w.low)}</b></div><div class="pl sg"><span>Sugerido</span><b>${eur(w.sugg ?? w.price)}</b></div>`
+        : `<div class="pl sg"><span>Mercado ≈</span><b>${eur(w.price)}</b></div>`}
+        <div class="pl sep"><span>Objetivo</span><b>${w.target != null ? eur(w.target) : 'sin definir'}</b></div></div>
+      <div class="qty" style="justify-content:center"><button class="own" type="button" style="width:auto;padding:0 10px">✓ La tengo</button><button class="rm" type="button">✕</button></div>`;
+    const open = () => openWish(w);
+    for (const sel of ['img', '.noimg', '.nm', '.sub', '.pr']) { const n = el.querySelector(sel); if (n) n.onclick = open; }
+    el.querySelector('.own').onclick = () => markOwned(w);
+    el.querySelector('.rm').onclick = () => { if (confirm('¿Quitar de tu lista de deseos?')) { wish = wish.filter(x => x !== w); save(); renderWish(); } };
+    box.appendChild(el);
+  }
+}
+async function markOwned(w) {
+  try {
+    if (w.kind === 'card') addCardToColl(await getCard(w.lang, w.id), w.lang, w.variantId);
+    else { const it = (await loadCatalog()).byId.get(w.catId); if (it) addCatalogProduct(it); else prods.push(newProduct({ name: w.name, type: w.type, value: w.price })); }
+    wish = wish.filter(x => x !== w); save(); renderWish(); renderTotals();
+    toast(`Añadido a tu colección: ${w.name}`);
+  } catch { toast('No se pudo mover. Inténtalo de nuevo.'); }
+}
+function openWish(w) {
+  openSheet(`${w.image ? `<img class="sheetImg" src="${esc(w.image)}" alt="">` : ''}<h2>${esc(w.name)}</h2>
+    <p class="stats">${esc(w.kind === 'card' ? `${w.set} · ${LANGS[w.lang]} · ${w.variant}` : `${w.group} · ${w.type}`)}</p>
+    <p class="stats">Precio actual: <b>${eur(wishCur(w))}</b>${wishDeal(w) ? ' · <span class="up">¡por debajo de tu objetivo!</span>' : ''}</p>
+    <div class="form"><label>Precio objetivo (€): avisa cuando baje de aquí<input id="wTarget" type="text" inputmode="decimal" value="${w.target != null ? numStr(w.target) : ''}" placeholder="ej. 20"></label>
+      <label>Notas<input id="wNote" type="text" value="${esc(w.note)}" placeholder="dónde la he visto, estado que quiero…"></label></div>
+    <button class="primary" id="wSave">Guardar</button>
+    <button class="ghost" id="wOwn" type="button">✓ Ya la tengo (pasar a mi colección)</button>
+    ${w.kind === 'card' ? '<button class="ghost" id="wCard" type="button">Ver ficha de la carta</button>' : `<a class="cmlink" target="_blank" rel="noopener" href="https://www.cardmarket.com/es/Pokemon/Products/Search?searchString=${encodeURIComponent(w.name)}">Buscar en Cardmarket ↗</a>`}
+    <button class="danger" id="wDel" style="margin-top:8px">Quitar de deseos</button>`);
+  const si = document.querySelector('.sheetImg'); if (si) si.onclick = () => openLightbox(si.src);
+  $('wSave').onclick = () => { w.target = parseNum($('wTarget').value); w.note = $('wNote').value.trim(); save(); renderWish(); $('wSave').textContent = 'Guardado ✓'; };
+  $('wOwn').onclick = async () => { await markOwned(w); $('sheet').hidden = true; };
+  if ($('wCard')) $('wCard').onclick = () => openCard(w.id, w.lang);
+  $('wDel').onclick = () => { if (confirm('¿Quitar de tu lista de deseos?')) { wish = wish.filter(x => x !== w); save(); renderWish(); $('sheet').hidden = true; } };
+}
+let wishRefreshing = false;
+async function refreshWish() {
+  if (wishRefreshing || !wish.length) return;
+  wishRefreshing = true;
+  const todo = wish.filter(w => w.kind === 'card');
+  const worker = async () => {
+    while (todo.length) {
+      const w = todo.shift();
+      try {
+        const p = priceOf(await getCard(w.lang, w.id), w.variantId);
+        if (p) { Object.assign(w, { price: p.value, sugg: p.sugg, low: p.low, trend: p.trend, updated: Date.now() }); }
+      } catch {}
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  await refreshCatalogValues();
+  save(); if (!$('viewWish').hidden) renderWish();
+  wishRefreshing = false;
+}
 
 // ---------- Inicio ----------
 renderTotals();

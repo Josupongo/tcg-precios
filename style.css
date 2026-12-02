@@ -106,3 +106,16 @@ h2{font-size:18px;margin:0 0 4px}h3{font-size:14px;color:var(--mut);margin:14px 
 .gateBox a,.chk a{color:var(--acc)}
 
 .backup{margin-top:24px;border-top:1px solid var(--bd);padding-top:10px;color:var(--mut)}.backup summary{cursor:pointer;font-size:14px;padding:6px 0}
+
+.seg{display:flex;gap:6px;margin-bottom:10px}.seg button{flex:1;padding:8px;border-radius:10px;border:1px solid var(--bd);background:transparent;color:var(--fg);font-size:14px}.seg button.on{background:var(--acc);color:#111;border-color:var(--acc);font-weight:600}
+#searchForm.prodMode #lang,#searchForm.prodMode #setSel,#searchForm.prodMode #scanBtn{display:none}
+.tab{font-size:14px;padding:9px 4px}
+.addw{position:absolute;top:10px;left:10px;width:34px;height:34px;border-radius:50%;border:0;background:#000a;color:#ff7aa8;font-size:20px;line-height:1;box-shadow:0 2px 8px rgba(0,0,0,.5)}
+.addv.wv{background:#fff2;color:#ff7aa8}
+.deal{outline:2px solid var(--up)}.dealTag{background:var(--up);color:#062;font-size:11px;font-weight:700;border-radius:8px;padding:2px 6px;margin-top:6px}
+.sheetImg{display:block;max-width:60%;max-height:320px;margin:0 auto 10px;border-radius:10px;cursor:zoom-in}
+.sheetImgSm{width:120px;border-radius:8px;cursor:zoom-in;align-self:flex-start}
+.lightbox{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.92);display:flex;align-items:center;justify-content:center;padding:10px}.lightbox img{max-width:100%;max-height:100%;border-radius:10px}
+.gradeGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0}.gradeGrid label{font-size:12px;color:var(--mut)}.gradeGrid input{width:100%;padding:8px 4px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--fg);font-size:16px;margin-top:2px}
+.gradedBox .cmlink{display:inline-block;margin:6px 12px 0 0}
+.prodCard .nm{min-height:2.6em}
