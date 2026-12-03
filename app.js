@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v31';
+const APP_VERSION = 'v32';
 // Datos: API pública TCGdex (https://tcgdex.dev). Precios de Cardmarket en EUR.
 const API = 'https://api.tcgdex.net/v2';
 const PAGE_SIZE = 24;
@@ -249,7 +249,7 @@ async function loadPrices(tiles, lang, token) {
         if (card.set?.name) sub.innerHTML = `<b class="setname">${esc(card.set.name)}</b><br>${esc(card.localId)}${card.set.cardCount?.official ? '/' + esc(card.set.cardCount.official) : ''}${card.rarity ? ' · ' + esc(card.rarity) : ''}`;
         const p = priceOf(card, card.variants_detailed?.[0]?.variantId);
         pr.innerHTML = p?.value != null
-          ? `<div class="pl"><span>Desde</span><b>${eur(p.low)}</b></div><div class="pl"><span>Tendencia</span><b>${eur(p.trend)}</b></div><div class="pl sg"><span>Sugerido</span><b>${eur(p.sugg)}</b></div>`
+          ? `<div class="pl"><span>Desde</span><b>${eur(p.low)}</b></div><div class="pl"><span>Tendencia</span><b>${eur(p.trend)}</b></div><div class="pl sg"><span>Media ventas</span><b>${eur(p.sugg)}</b></div>`
           : 'Sin precio';
         if (p?.value == null) pr.style.color = 'var(--mut)';
         // foto: si TCGdex no la tiene, usa la de TCGplayer; si la suya falla, también
@@ -383,7 +383,7 @@ function suggestBox(p) {
   const conf = !vals.length ? 'Sin ventas recientes: uso la tendencia.' : spread <= 0.1 ? 'Precio estable.' : spread <= 0.25 ? 'Algo variable.' : 'Muy variable: negocia con cuidado.';
   const dir = p.avg1 != null && p.avg30 ? (p.avg1 - p.avg30) / p.avg30 * 100 : null;
   const trendTxt = dir == null ? '' : Math.abs(dir) < 3 ? ' · plano vs 30 días' : ` · ${dir > 0 ? '▲ sube' : '▼ baja'} ${Math.abs(dir).toFixed(0)}% vs 30 días`;
-  return `<div class="sugbox"><div class="stats">Precio justo sugerido (ventas recientes)</div>
+  return `<div class="sugbox"><div class="stats">Media de ventas · todos los idiomas (Cardmarket)</div>
     <div class="big">${eur(p.sugg)}</div>
     <div class="stats">Rango de ventas recientes: ${eur(lo)} – ${eur(hi)}${trendTxt}<br>${conf}</div></div>`;
 }
@@ -405,9 +405,9 @@ async function openCard(id, lang) {
           <div>
             <h2>${esc(card.name)}</h2>
             <div class="stats">${esc(card.set?.name)} · ${esc(card.localId)}/${esc(card.set?.cardCount?.official)}<br>${esc(card.rarity)} · ${LANGS[lang]}</div>
-            ${p?.idProduct ? `<a class="cmlink" href="${esc(cmFilteredUrl(p.idProduct, lang, 'NM'))}" target="_blank" rel="noopener">Ver en Cardmarket (${esc(LANG_NAME[lang] || lang)}) ↗</a>` : ''}
           </div>
         </div>
+        ${cmButton(p?.idProduct, lang, 'NM')}
         ${(() => { const sv = variants.find(x => x.variantId === sel); return sv?.stamp?.length ? `<p class="stampnote">Variante con sello (${esc(stampsOf(sv).join(' + '))}). No hay foto oficial de esta variante: la imagen es la de la carta sin sello. Puedes añadir tu foto cuando la tengas en tu colección.</p>` : ''; })()}
         ${p ? '' : '<p class="stampnote">Esta variante no tiene precio automático. Al añadirla puedes escribir tu valor.</p>'}
         ${p?.sugg != null ? suggestBox(p) : ''}
@@ -429,11 +429,11 @@ async function openCard(id, lang) {
           <label>Cantidad<input id="buyQty" type="number" min="1" inputmode="numeric" value="${esc(form.qty)}"></label>
           <label>Precio pagado por carta (€)<input id="buyCost" type="text" inputmode="decimal" placeholder="vacío = salió de un sobre (0 €)" value="${esc(form.cost)}"></label>
           <label>Fecha de compra<input id="buyDate" type="date" value="${esc(form.date)}"></label>
-          ${p?.sugg != null ? `<button type="button" class="ghost" id="useSugg">Usar precio sugerido (${eur(p.sugg)})</button>` : `<label>Valor actual por carta (€) · sin precio automático<input id="buyManual" type="text" inputmode="decimal" placeholder="ej. 5" value="${esc(form.manual)}"></label>`}
+          ${p?.sugg != null ? `<button type="button" class="ghost" id="useSugg">Usar la media de ventas (${eur(p.sugg)})</button>` : `<label>Valor actual por carta (€) · sin precio automático<input id="buyManual" type="text" inputmode="decimal" placeholder="ej. 5" value="${esc(form.manual)}"></label>`}
         </div>
         <button class="primary" id="addBtn">Añadir a mi colección</button>
         <button class="ghost" id="wishBtn" type="button">♡ Añadir a mi lista de deseos</button>
-        <p class="msg">Precios de Cardmarket en EUR, vía TCGdex, sin distinguir estado ni vendedor. El <b>sugerido</b> es una media ponderada de las ventas medias de 1, 7 y 30 días (más peso a 7 días). Es una estimación, no el precio de una venta concreta.</p>`;
+        <p class="msg">Precios de Cardmarket en EUR, vía TCGdex, sin distinguir estado ni vendedor. La <b>media de ventas</b> pondera las medias de 1, 7 y 30 días (más peso a 7 días) y mezcla todos los idiomas; para el precio en tu idioma, ábrela en Cardmarket. Es una estimación, no el precio de una venta concreta.</p>`;
       document.querySelectorAll('.vopt').forEach(b => b.onclick = () => { sel = b.dataset.v; draw(); });
       for (const [id, k] of [['buyQty', 'qty'], ['buyCost', 'cost'], ['buyDate', 'date'], ['buyManual', 'manual']]) {
         if ($(id)) $(id).oninput = $(id).onchange = () => { form[k] = $(id).value; };
@@ -446,18 +446,19 @@ async function openCard(id, lang) {
       };
       $('wishBtn').onclick = () => addWishCard(card, lang, sel);
       bindGraded(lang, card.id);
-      bindPctBox();
+      bindPctBox(coll.find(x => x.key === `${lang}:${card.id}:${sel}`) || null);
       const bigImg = document.querySelector('.detail img');
       if (bigImg) { bigImg.style.cursor = 'zoom-in'; bigImg.onclick = () => openLightbox(bigImg.currentSrc || bigImg.src); }
     };
     draw();
-  } catch {
+  } catch (e) {
+    console.error(e);
     $('sheetContent').innerHTML = '<p class="msg">No se pudo cargar la carta.</p>';
   }
 }
-function openSheet(html) { $('sheetContent').innerHTML = html; $('sheet').hidden = false; }
-$('sheetClose').onclick = () => { $('sheet').hidden = true; };
-$('sheet').onclick = e => { if (e.target === $('sheet')) $('sheet').hidden = true; };
+function openSheet(html) { buyQOwner = null; $('sheetContent').innerHTML = html; $('sheet').hidden = false; }
+$('sheetClose').onclick = () => { $('sheet').hidden = true; if (saveTimer) { clearTimeout(saveTimer); save(); } if (!$('viewColl').hidden) renderColl(); };
+$('sheet').onclick = e => { if (e.target === $('sheet')) $('sheetClose').onclick(); };
 
 
 // ---------- Gráficos ----------
@@ -543,15 +544,17 @@ async function openCardChart(c) {
   try { card = await getCard(c.lang, c.id); } catch {}
   const bigSrc = c.photo || (card ? cardImage(card, 'high') : null) || c.image;
   const fb = card ? tcgpImg(tcgpId(card)) : null;
-  const head = `${bigSrc ? `<img class="sheetImg" src="${esc(bigSrc)}" alt="" ${fb ? `onerror="this.onerror=null;this.src='${esc(fb)}'"` : ''}>` : ''}${head0}`;
+  const photo = bigSrc ? `<img class="sheetImg" src="${esc(bigSrc)}" alt="" ${fb ? `onerror="this.onerror=null;this.src='${esc(fb)}'"` : ''}>` : '';
   const vs = card ? cardVariants(card) : [];
   const owned = v => coll.find(x => x.key === `${c.lang}:${c.id}:${v.variantId}`)?.qty || 0;
   const p = card ? priceOf(card, c.variantId) : { low: c.low, sugg: c.sugg, trend: c.trend };
-  const cmBtn = p?.idProduct ? `<a class="ghost cmBtn" target="_blank" rel="noopener" href="${esc(cmFilteredUrl(p.idProduct, c.lang, c.cond))}">Abrir en Cardmarket (${esc(LANG_NAME[c.lang] || c.lang)}, ${esc(c.cond || 'NM')}+) ↗</a>` : '';
-  const q = `${c.name} ${String(c.id).split('-').pop()} pokemon`;
-  $('sheetContent').innerHTML = `${head}
-    ${purchaseHtml(c)}
+  const cmBtn = cmButton(p?.idProduct, c.lang, c.cond);
+  const q = c.buyQ || `${c.name} ${String(c.id).split('-').pop()} pokemon`;
+  buyQOwner = c;
+  $('sheetContent').innerHTML = `${photo}
     ${cmBtn}
+    ${head0}
+    ${purchaseHtml(c)}
     ${pctBox(p, c)}
     ${gradedBox(c.lang, c.id, c.name, c.set, String(c.id).split('-').pop())}
     ${buyLinks(q, 'Buscar la carta')}
@@ -565,15 +568,17 @@ async function openCardChart(c) {
     openCardChart(c);
   });
   bindGraded(c.lang, c.id);
-  bindPctBox();
+  bindPctBox(c);
   const si = document.querySelector('.sheetImg');
   if (si) si.onclick = () => openLightbox(si.currentSrc || si.src);
-  $('ecSave').onclick = () => {
+  const storeBuy = () => {
     const v = parseNum($('ecCost').value);
     if (v == null) { c.costQty = 0; c.costTotal = 0; } else { c.costQty = c.qty; c.costTotal = v * c.qty; }
     if ($('ecManual')) c.manual = parseNum($('ecManual').value);
-    save(); renderColl(); $('ecSave').textContent = 'Guardado ✓';
   };
+  $('ecCost').oninput = () => { storeBuy(); saveSoon(); };
+  if ($('ecManual')) $('ecManual').oninput = () => { storeBuy(); saveSoon(); };
+  $('ecSave').onclick = () => { storeBuy(); save(); renderColl(); $('ecSave').textContent = 'Guardado ✓'; };
   $('ecPhoto').onchange = async e => {
     const f = e.target.files[0];
     if (!f) return;
@@ -636,7 +641,7 @@ function openSell(it, kind, site = 'wallapop') {
     <p class="stats">${siteName} no deja publicar desde otra app. Aquí tienes el anuncio preparado: copias cada campo, subes tus fotos reales y publicas.</p>
     <div class="form">
       <label>Estado<select id="wCond">${conds.map(c => `<option>${esc(c)}</option>`).join('')}</select></label>
-      <label>Margen de negociación sobre el ${isCard ? 'precio sugerido' : 'valor que pusiste'}<select id="wMargin">${WALLA_MARGINS.map(m => `<option value="${m}" ${m === st.margin ? 'selected' : ''}>+${m}%</option>`).join('')}</select></label>
+      <label>Margen de negociación sobre el ${isCard ? (it.ref != null ? 'precio de Cardmarket que apuntaste' : 'la media de ventas') : 'valor que pusiste'}<select id="wMargin">${WALLA_MARGINS.map(m => `<option value="${m}" ${m === st.margin ? 'selected' : ''}>+${m}%</option>`).join('')}</select></label>
       <div class="stats" id="wBase"></div>
       <label>Precio del anuncio (€)<input id="wPrice" type="text" inputmode="decimal"></label>
       <label>Título <span id="wTLen" class="stats"></span><input id="wTitle" type="text"></label>
@@ -727,7 +732,7 @@ function renderColl() {
         <div class="pr">
           ${hasMkt ? `<div class="pl"><span>Desde</span><b>${eur(c.low)}</b></div>
           <div class="pl"><span>Tendencia</span><b>${eur(c.trend ?? c.price)}</b></div>
-          <div class="pl sg"><span>Sugerido</span><b>${eur(c.sugg ?? c.price)}</b></div>`
+          <div class="pl sg"><span>Media ventas</span><b>${eur(c.sugg ?? c.price)}</b></div>`
           : `<div class="pl sg"><span>Valor (tú)</span><b>${c.manual != null ? eur(c.manual) : 'sin valor'}</b></div><div class="pl"><span>Sin precio automático</span></div>`}
           ${d != null ? `<div class="pl"><span>Cambio</span><b><span class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${Math.abs(d).toFixed(1)}%</span></b></div>` : ''}
           ${c.ref != null ? `<div class="pl sg"><span>Mi Cardmarket</span><b>${eur(c.ref)}</b></div>` : ''}
@@ -939,7 +944,7 @@ function storeSession() {
 function clearSession() { session = null; localStorage.removeItem(SESSION_KEY); try { sessionStorage.removeItem(SESSION_KEY); } catch {} }
 let syncing = false, syncAgain = false, syncTimer = null, lastSync = null;
 
-const CARD_USER = ['key', 'id', 'lang', 'variantId', 'variant', 'qty', 'name', 'set', 'costTotal', 'costQty', 'buys', 'manual', 'photo', 'cond', 'condCheck', 'ref', 'refDate'];
+const CARD_USER = ['key', 'id', 'lang', 'variantId', 'variant', 'qty', 'name', 'set', 'costTotal', 'costQty', 'buys', 'manual', 'photo', 'cond', 'condCheck', 'ref', 'refDate', 'pctSel', 'buyQ'];
 const CARD_MARKET = ['image', 'price', 'prevPrice', 'low', 'trend', 'sugg', 'prevSugg', 'updated', 'history'];
 const pick = (o, fs) => { const r = {}; for (const f of fs) if (f in o) r[f] = o[f]; return r; };
 function hashOf(o) {
@@ -1380,29 +1385,40 @@ $('scanBtn').onclick = openScanner;
 // lo ves tú en Cardmarket filtrando: apúntalo aquí y la app lo usa como referencia.
 function pctBox(p, it) {   // p = precios de mercado; it = carta de tu colección (o null en la búsqueda)
   const opts = [];
-  if (it?.ref != null) opts.push(['ref', `Mi precio Cardmarket (${eur(it.ref)})`, it.ref]);
   if (p?.low != null) opts.push(['low', `Desde · todos los idiomas (${eur(p.low)})`, p.low]);
-  if (p?.sugg != null) opts.push(['sugg', `Sugerido · ventas recientes (${eur(p.sugg)})`, p.sugg]);
+  if (p?.sugg != null) opts.push(['sugg', `Media de ventas · todos los idiomas (${eur(p.sugg)})`, p.sugg]);
   if (p?.trend != null) opts.push(['trend', `Tendencia (${eur(p.trend)})`, p.trend]);
-  if (!opts.length && it?.manual != null) opts.push(['manual', `Mi valor (${eur(it.manual)})`, it.manual]);
+  if (it?.manual != null && !opts.length) opts.push(['manual', `Mi valor (${eur(it.manual)})`, it.manual]);
+  opts.unshift(['other', `Precio de Cardmarket en mi idioma${it?.ref != null ? ` (${eur(it.ref)})` : ': escribirlo'}`, it?.ref ?? '']);
+  const sel = it?.pctSel && opts.some(o => o[0] === it.pctSel) ? it.pctSel : (it?.ref != null ? 'other' : (opts[1]?.[0] || 'other'));
   return `<div class="sugbox pctBox"><div class="stats"><b>Cuánto pagar o pedir</b> · porcentajes sobre un precio de referencia</div>
-    <div class="form"><label>Precio de referencia<select class="pctBase">${opts.map(o => `<option value="${o[2]}">${esc(o[1])}</option>`).join('')}<option value="">Otro: escribir el precio de Cardmarket</option></select></label>
-      <label class="pctOtherL" ${opts.length ? 'hidden' : ''}>Precio (€)<input class="pctOther" type="text" inputmode="decimal" placeholder="ej. 100"></label></div>
+    <div class="form"><label>Precio de referencia<select class="pctBase">${opts.map(o => `<option value="${o[0]}" data-v="${o[2]}" ${o[0] === sel ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select></label>
+      <label class="pctOtherL" ${sel === 'other' ? '' : 'hidden'}>Precio de Cardmarket (€)${it ? ' · se guarda en tu carta' : ''}<input class="pctOther" type="text" inputmode="decimal" placeholder="ej. 100" value="${it?.ref != null ? numStr(it.ref) : ''}"></label></div>
     <table class="ptable pctTable"></table>
+    ${it?.refDate ? `<p class="stats">Precio de Cardmarket apuntado el ${new Date(it.refDate).toLocaleDateString('es-ES')}.</p>` : ''}
     <p class="stats">Los porcentajes se pueden cambiar en Colección &gt; Copia de seguridad y ajustes. Son una ayuda para negociar, no un precio oficial.</p></div>`;
 }
-function bindPctBox(root = document) {
+let saveTimer = null;
+const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => { save(); renderTotals(); }, 600); };
+function bindPctBox(it, root = document) {
   const box = root.querySelector('.pctBox');
   if (!box) return;
   const sel = box.querySelector('.pctBase'), other = box.querySelector('.pctOther'), otherL = box.querySelector('.pctOtherL'), tbl = box.querySelector('.pctTable');
   const draw = () => {
-    otherL.hidden = sel.value !== '';
-    const base = sel.value !== '' ? parseFloat(sel.value) : parseNum(other.value);
-    tbl.innerHTML = base == null ? '<tr><td>Elige o escribe un precio de referencia</td><td></td></tr>'
+    const isOther = sel.value === 'other';
+    otherL.hidden = !isOther;
+    const base = isOther ? parseNum(other.value) : parseFloat(sel.selectedOptions[0]?.dataset.v);
+    tbl.innerHTML = base == null || isNaN(base) ? '<tr><td>Escribe el precio que ves en Cardmarket</td><td></td></tr>'
       : [100, ...pcts.filter(x => x !== 100)].map(x => `<tr class="${x === 100 ? 'main' : ''}"><td>${x} %${x === 100 ? ' (referencia)' : ''}</td><td>${eur(Math.round(base * x) / 100)}</td></tr>`).join('');
   };
-  sel.onchange = draw; other.oninput = draw; draw();
+  sel.onchange = () => { if (it) { it.pctSel = sel.value; saveSoon(); } draw(); };
+  other.oninput = () => {
+    if (it) { it.ref = parseNum(other.value); it.refDate = it.ref != null ? Date.now() : null; it.pctSel = 'other'; saveSoon(); }
+    draw();
+  };
+  draw();
 }
+
 // Idiomas y estados con los códigos de Cardmarket (los de su API; la web usa los mismos en sus filtros)
 const CM_LANG = { en: 1, fr: 2, de: 3, es: 4, it: 5, ja: 7, pt: 8 };
 const CM_COND = { MT: 1, NM: 2, EX: 3, GD: 4, LP: 5, PL: 6, PO: 7 };
@@ -1412,7 +1428,15 @@ function cmFilteredUrl(idProduct, lang, cond) {
   q.set('minCondition', CM_COND[cond] || CM_COND.NM);
   return `https://www.cardmarket.com/es/Pokemon/Products?${q}`;
 }
-const parseEuro = t => { const m = String(t || '').replace(/\s/g, '').match(/(\d{1,3}(?:\.\d{3})+|\d+)(?:[.,](\d{1,2}))?/); return m ? parseFloat(m[1].replace(/\./g, '') + (m[2] ? '.' + m[2] : '')) : null; };
+function cmButton(idProduct, lang, cond) {
+  if (!idProduct) return '<p class="stats">No tengo el enlace de Cardmarket de esta variante: búscala allí a mano.</p>';
+  const ln = LANG_NAME[lang] || lang;
+  return `<a class="cmHero" target="_blank" rel="noopener" href="${esc(cmFilteredUrl(idProduct, lang, cond))}">
+    <span class="cmIcon" aria-hidden="true">€</span>
+    <span class="cmTxt"><b>Ver precio real en Cardmarket</b><small>${esc(ln)} · ${esc(cond || 'NM')} o mejor · ofertas en venta ahora</small></span>
+    <span class="cmGo" aria-hidden="true">↗</span></a>`;
+}
+
 // ---------- ¿Está a la venta? Enlaces a las búsquedas ya hechas ----------
 const BUY_SITES = [
   ['Wallapop', q => `https://es.wallapop.com/app/search?keywords=${q}`],
@@ -1427,8 +1451,10 @@ function buyLinks(query, title = '¿Está a la venta?') {
     <div class="copyrow buy4">${BUY_SITES.map(([n, f]) => `<a class="ghost" data-site="${n}" target="_blank" rel="noopener" href="${f(q)}">${n}</a>`).join('')}</div>
     <p class="stats">Esas webs no permiten traer sus anuncios dentro de la app, así que te lleva a sus resultados (los más baratos primero en Vinted y eBay).</p></div>`;
 }
+let buyQOwner = null;   // carta de tu colección cuyo texto de búsqueda se está editando
 document.addEventListener('input', e => {   // al cambiar el texto de la búsqueda se actualizan los enlaces
   if (!e.target.classList?.contains('buyQ')) return;
+  if (buyQOwner && e.target.closest('#sheetContent')) { buyQOwner.buyQ = e.target.value.trim() || null; saveSoon(); }
   const q = encodeURIComponent(e.target.value.trim());
   e.target.closest('.buyBox').querySelectorAll('a[data-site]').forEach(a => { a.href = BUY_SITES.find(x => x[0] === a.dataset.site)[1](q); });
 });
@@ -1441,7 +1467,7 @@ function gradedBox(lang, id, name, setName, num) {
   const q = encodeURIComponent(`${name} ${num} ${setName || ''} pokemon`.trim());
   return `<div class="sugbox gradedBox"><div class="stats"><b>Valor graduado (PSA)</b> · lo escribes tú</div>
     <div class="gradeGrid">${[10, 9, 8, 7].map(n => `<label>PSA ${n}<input data-g="${n}" type="text" inputmode="decimal" value="${f(g['v' + n])}" placeholder="€"></label>`).join('')}</div>
-    <button class="ghost gSave" type="button">Guardar valores PSA</button>
+    <button class="ghost gSave" type="button">Guardar valores PSA</button><p class="stats">Se guardan solos al escribir.</p>
     <p class="stats">${g.updated ? `Guardado el ${new Date(g.updated).toLocaleDateString('es-ES')}. ` : ''}No he encontrado una fuente gratuita y automática de precios de cartas graduadas. Mira las últimas ventas y apunta aquí lo que veas:</p>
     <a class="cmlink" target="_blank" rel="noopener" href="https://www.ebay.es/sch/i.html?_nkw=${encodeURIComponent(`${name} ${num} PSA`)}&LH_Sold=1&LH_Complete=1">Ventas recientes en eBay ↗</a>
     <a class="cmlink" target="_blank" rel="noopener" href="https://www.pricecharting.com/search-products?type=prices&q=${q}">PriceCharting ↗</a></div>`;
@@ -1449,15 +1475,16 @@ function gradedBox(lang, id, name, setName, num) {
 function bindGraded(lang, id) {
   const box = document.querySelector('.gradedBox');
   if (!box) return;
-  box.querySelector('.gSave').onclick = () => {
+  const store = () => {
     const vals = {};
     box.querySelectorAll('input[data-g]').forEach(i => { vals['v' + i.dataset.g] = parseNum(i.value); });
     const key = `${lang}:${id}`;
     graded = graded.filter(g => g.key !== key);
     if (Object.values(vals).some(v => v != null)) graded.push({ key, ...vals, updated: Date.now() });
-    save(); if (!$('viewColl').hidden) renderColl();
-    box.querySelector('.gSave').textContent = 'Guardado ✓';
+    saveSoon(); if (!$('viewColl').hidden) setTimeout(renderColl, 700);
   };
+  box.querySelectorAll('input[data-g]').forEach(i => { i.oninput = store; });   // se guarda solo al escribir
+  box.querySelector('.gSave').onclick = () => { store(); box.querySelector('.gSave').textContent = 'Guardado ✓'; };
 }
 function openLightbox(src) {
   const d = document.createElement('div');
@@ -1710,7 +1737,7 @@ function renderWish() {
       <div class="nm">${esc(w.name)}</div>
       <div class="sub"><b class="setname">${esc(w.kind === 'card' ? w.set : w.group)}</b><br>${esc(w.kind === 'card' ? `${LANGS[w.lang]} · ${w.variant}` : w.type)}</div>
       <div class="pr">${w.kind === 'card'
-        ? `<div class="pl"><span>Desde</span><b>${eur(w.low)}</b></div><div class="pl sg"><span>Sugerido</span><b>${eur(w.sugg ?? w.price)}</b></div>`
+        ? `<div class="pl"><span>Desde</span><b>${eur(w.low)}</b></div><div class="pl sg"><span>Media ventas</span><b>${eur(w.sugg ?? w.price)}</b></div>`
         : `<div class="pl sg"><span>Mercado ≈</span><b>${eur(w.price)}</b></div>`}
         <div class="pl sep"><span>Objetivo</span><b>${w.target != null ? eur(w.target) : 'sin definir'}</b></div></div>
       <div class="qty" style="justify-content:center"><button class="own" type="button" style="width:auto;padding:0 10px">✓ La tengo</button><button class="rm" type="button">✕</button></div>`;

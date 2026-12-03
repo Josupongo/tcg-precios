@@ -137,3 +137,10 @@ h2{font-size:18px;margin:0 0 4px}h3{font-size:14px;color:var(--mut);margin:14px 
 .pctTable td{padding:6px 4px}
 
 .cmBtn{display:block;text-align:center;text-decoration:none;margin:8px 0;padding:11px;border:1px solid var(--acc);border-radius:10px;color:var(--acc)}
+
+.cmHero{display:flex;align-items:center;gap:12px;margin:10px 0 12px;padding:14px 14px;border-radius:16px;text-decoration:none;color:#fff;
+  background:linear-gradient(135deg,#0b3d91 0%,#1565c0 55%,#1e88e5 100%);box-shadow:0 6px 18px rgba(21,101,192,.45),inset 0 1px 0 rgba(255,255,255,.25)}
+.cmHero:active{transform:scale(.98)}
+.cmIcon{flex:none;width:42px;height:42px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:#fff;color:#0b3d91;font-weight:800;font-size:22px}
+.cmTxt{flex:1;display:flex;flex-direction:column;line-height:1.25}.cmTxt b{font-size:16px}.cmTxt small{font-size:12px;opacity:.85;margin-top:2px}
+.cmGo{flex:none;font-size:22px;opacity:.9}
