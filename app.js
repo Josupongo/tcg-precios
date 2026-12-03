@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v24';
+const APP_VERSION = 'v27';
 // Datos: API pública TCGdex (https://tcgdex.dev). Precios de Cardmarket en EUR.
 const API = 'https://api.tcgdex.net/v2';
 const PAGE_SIZE = 24;
@@ -120,7 +120,7 @@ async function loadSets() {
     }
   } catch { /* se queda solo "Todas" */ }
 }
-$('lang').onchange = () => { hideSug(); loadSets(); };
+$('lang').onchange = () => { hideSug(); loadSets(); if (searchMode === 'prods') runProdSearch($('q').value.trim()); };
 $('setSel').onchange = () => { hideSug(); $('searchForm').requestSubmit(); };
 
 $('searchForm').onsubmit = e => {
@@ -153,7 +153,7 @@ async function fetchSuggestions(q) {
   return out.slice(0, 8);
 }
 $('q').addEventListener('input', () => {
-  if (searchMode === 'prods') { hideSug(); return; }
+  if (searchMode === 'prods') { prodSuggest(); return; }
   clearTimeout(sugTimer);
   const q = $('q').value.trim();
   if (q.length < 2) { hideSug(); return; }
@@ -175,6 +175,28 @@ $('q').addEventListener('input', () => {
     } catch { hideSug(); }
   }, 250);
 });
+// sugerencias en el modo productos: nombres de producto del catálogo
+function prodSuggest() {
+  clearTimeout(sugTimer);
+  const q = $('q').value.trim();
+  if (q.length < 2) { hideSug(); return; }
+  sugTimer = setTimeout(async () => {
+    const tok = ++sugToken;
+    try {
+      const r = await prodSearch(q);
+      if (tok !== sugToken) return;
+      const ul = $('sugList');
+      ul.innerHTML = '';
+      for (const g of r.results.slice(0, 8)) {
+        const li = document.createElement('li'), b = document.createElement('button');
+        b.type = 'button'; b.textContent = `${g.n}${g.vs.length > 1 ? ` · ${g.vs.length} ediciones` : ''}`;
+        b.onpointerdown = e => { e.preventDefault(); $('q').value = g.n; hideSug(); $('searchForm').requestSubmit(); };
+        li.appendChild(b); ul.appendChild(li);
+      }
+      ul.hidden = !r.results.length;
+    } catch { hideSug(); }
+  }, 250);
+}
 $('q').addEventListener('blur', () => setTimeout(hideSug, 200));
 $('moreBtn').onclick = () => {
   if (searchMode === 'prods') { showMoreProds(); return; }
@@ -396,6 +418,7 @@ async function openCard(id, lang) {
         </table>` : ''}
         <p class="stats">Variante elegida (toca otra para cambiar).${p?.updated ? ' Actualizado: ' + new Date(p.updated).toLocaleDateString('es-ES') : ''}</p>
         ${gradedBox(lang, card.id, card.name, card.set?.name, card.localId)}
+        ${buyLinks(`${card.name} ${card.localId} pokemon`)}
         <div class="vlist">${variants.map(v => `<button class="vopt ${v.variantId === sel ? 'sel' : ''}" data-v="${esc(v.variantId)}"><span>${esc(variantLabel(v) || 'normal')}</span><b>${priceTxt(card, v.variantId)}</b></button>`).join('')}</div>
         <div class="form">
           <p class="stats">Si salió de un sobre, déjalo vacío (cuenta 0 €). Si quieres, pon lo que te costó el sobre repartido entre sus cartas.</p>
@@ -437,7 +460,14 @@ const TOTAL_KEY = 'tcg-total-history-v1';
 let totalHist = [];
 try { totalHist = JSON.parse(localStorage.getItem(TOTAL_KEY)) || []; } catch { totalHist = []; }
 let valMode = localStorage.getItem('tcg-valmode') || 'sugg'; // 'sugg' | 'trend'
-const cur = c => (valMode === 'sugg' ? (c.sugg ?? c.price) : c.price) ?? c.manual ?? null;
+let condMult = COND_DEFAULT_MULT_INIT();
+try { Object.assign(condMult, JSON.parse(localStorage.getItem('tcg-cond-mult')) || {}); } catch {}
+let condAdjust = localStorage.getItem('tcg-cond-adjust') === '1';
+function COND_DEFAULT_MULT_INIT() { return { MT: 1, NM: 1, EX: 0.9, GD: 0.8, LP: 0.7, PL: 0.5, PO: 0.3 }; }
+const cur = c => {
+  const base = (valMode === 'sugg' ? (c.sugg ?? c.price) : c.price) ?? c.manual ?? null;
+  return condAdjust && c.cond && base != null ? Math.round(base * (condMult[c.cond] ?? 1) * 100) / 100 : base;   // opcional: ajustar por estado
+};
 const prv = c => (valMode === 'sugg' ? c.prevSugg : c.prevPrice);
 function collTotal() { return coll.reduce((a, c) => a + (cur(c) ?? 0) * c.qty, 0) + prods.reduce((a, p) => a + (p.value ?? 0) * p.qty, 0); }
 function pushTotalHistory() {
@@ -486,6 +516,7 @@ function purchaseHtml(c) {
     <button class="primary" id="ecSave">Guardar</button>
     <div class="form"><label>Mi foto de esta carta<input id="ecPhoto" type="file" accept="image/*"></label></div>
     ${c.photo ? `<img class="prodPrev" src="${esc(c.photo)}" alt=""><button class="ghost" id="ecPhotoDel">Quitar mi foto</button>` : ''}
+    <button class="ghost" id="ecCond">🔎 Estado: ${c.cond ? esc(COND_LABEL[c.cond]) : 'sin evaluar'} · evaluar</button>
     <button class="ghost" id="ecSell">Vender en Wallapop</button>
     <button class="danger" id="ecDel" style="margin-top:8px">Quitar de mi colección</button></div>`;
 }
@@ -504,6 +535,7 @@ async function openCardChart(c) {
   $('sheetContent').innerHTML = `${head}${link}
     ${purchaseHtml(c)}
     ${gradedBox(c.lang, c.id, c.name, c.set, String(c.id).split('-').pop())}
+    ${buyLinks(`${c.name} ${String(c.id).split('-').pop()} pokemon`)}
     ${vs.length > 1 ? `<h3>Variantes de esta carta</h3><div class="vlist">${vs.map(v => `<div class="vopt"><span>${esc(variantLabel(v) || 'normal')}${owned(v) ? ` <small class="stats">(tienes ×${owned(v)})</small>` : ''}</span>
       <span><b>${priceTxt(card, v.variantId)}</b> <button type="button" class="addv" data-v="${esc(v.variantId)}">+</button></span></div>`).join('')}</div>` : ''}`;
   document.querySelectorAll('.addv').forEach(b => b.onclick = () => {
@@ -526,6 +558,7 @@ async function openCardChart(c) {
     try { c.photo = await resizeImage(f, 500); save(); renderColl(); openCardChart(c); } catch { alert('No se pudo leer la foto.'); }
   };
   if ($('ecPhotoDel')) $('ecPhotoDel').onclick = () => { c.photo = null; save(); renderColl(); openCardChart(c); };
+  $('ecCond').onclick = () => openCondition(c);
   $('ecSell').onclick = () => openSell(c, 'card');
   $('ecDel').onclick = () => {
     if (confirm('¿Quitar esta carta de tu colección?')) { coll = coll.filter(x => x !== c); save(); renderColl(); $('sheet').hidden = true; }
@@ -534,9 +567,9 @@ async function openCardChart(c) {
 
 
 // ---------- Vender en Wallapop (prepara el anuncio; tú subes fotos y publicas) ----------
-const COND_CARD = ['Near Mint (NM)', 'Excelente (EX)', 'Buena (GD)', 'Poco jugada (LP)', 'Jugada (PL)', 'Mala (PO)'];
+const COND_CARD = ['Near Mint (NM)', 'Mint (MT)', 'Excelente (EX)', 'Buena (GD)', 'Poco jugada (LP)', 'Jugada (PL)', 'Mala (PO)'];
 const COND_PROD = ['Nuevo, sellado', 'Abierto', 'Sellado con daños leves en la caja'];
-const LANG_NAME = { es: 'Español', en: 'Inglés', ja: 'Japonés', otro: '' };
+const LANG_NAME = { es: 'Español', en: 'Inglés', ja: 'Japonés', fr: 'Francés', de: 'Alemán', it: 'Italiano', pt: 'Portugués', otro: '' };
 const WALLA_MARGINS = [0, 5, 10, 15, 20, 25, 30, 35, 40, 50];
 function copyNow(text) { // copia sin esperar, para no perder el permiso del toque antes de abrir otra página
   const legacy = () => {
@@ -559,7 +592,7 @@ function openSell(it, kind) {
   const isCard = kind === 'card';
   const base = isCard ? (it.sugg ?? it.price ?? it.manual) : it.value;
   const conds = isCard ? COND_CARD : COND_PROD;
-  const st = { cond: conds[0], margin: 25 }; // siempre +25 % por defecto; se puede cambiar en cada anuncio
+  const st = { cond: (isCard && it.cond && COND_LABEL[it.cond]) || conds[0], margin: 25 }; // siempre +25 % por defecto; se puede cambiar en cada anuncio
   const num = isCard ? String(it.id).split('-').pop() : '';
   const calcPrice = () => (base != null ? Math.max(0.5, Math.round(base * (1 + st.margin / 100) * 2) / 2) : null);
   const mkTitle = () => (isCard
@@ -669,6 +702,7 @@ function renderColl() {
           <div class="pl sg"><span>Sugerido</span><b>${eur(c.sugg ?? c.price)}</b></div>`
           : `<div class="pl sg"><span>Valor (tú)</span><b>${c.manual != null ? eur(c.manual) : 'sin valor'}</b></div><div class="pl"><span>Sin precio automático</span></div>`}
           ${d != null ? `<div class="pl"><span>Cambio</span><b><span class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${Math.abs(d).toFixed(1)}%</span></b></div>` : ''}
+          ${c.cond ? `<div class="pl sep"><span>Estado</span><b>${esc(c.cond)}${condAdjust ? ` · ×${(condMult[c.cond] ?? 1).toFixed(2)}` : ''}</b></div>` : ''}
           ${costBlock}
           ${(() => { const g = gradedItem(c.lang, c.id); return g && (g.v10 != null || g.v9 != null) ? `<div class="pl sep"><span>PSA 10 · 9</span><b>${g.v10 != null ? eur(g.v10) : '—'} · ${g.v9 != null ? eur(g.v9) : '—'}</b></div>` : ''; })()}
           <div class="pl tot"><span>Total</span><b>${eur((cur(c) ?? 0) * c.qty)}</b></div>
@@ -735,7 +769,7 @@ function openProduct(p) {
   const isNew = !p;
   const d = p ? { ...p } : { id: 'p' + Date.now().toString(36), name: '', type: PROD_TYPES[0], lang: 'es', qty: 1, costTotal: 0, costQty: 0, value: null, date: today(), note: '', photo: null, buys: [] };
   const uc = unitCost(d);
-  const langs = ['es', 'en', 'ja', 'otro'];
+  const langs = ['es', 'en', 'ja', 'fr', 'de', 'it', 'pt', 'otro'];
   openSheet(`<h2>${isNew ? 'Nuevo producto' : esc(d.name)}</h2>
     <div class="form">
       <label>Nombre<input id="pName" type="text" value="${esc(d.name)}" placeholder="ej. ETB Fuegos Embrasados"></label>
@@ -869,7 +903,7 @@ function storeSession() {
 function clearSession() { session = null; localStorage.removeItem(SESSION_KEY); try { sessionStorage.removeItem(SESSION_KEY); } catch {} }
 let syncing = false, syncAgain = false, syncTimer = null, lastSync = null;
 
-const CARD_USER = ['key', 'id', 'lang', 'variantId', 'variant', 'qty', 'name', 'set', 'costTotal', 'costQty', 'buys', 'manual', 'photo'];
+const CARD_USER = ['key', 'id', 'lang', 'variantId', 'variant', 'qty', 'name', 'set', 'costTotal', 'costQty', 'buys', 'manual', 'photo', 'cond', 'condCheck'];
 const CARD_MARKET = ['image', 'price', 'prevPrice', 'low', 'trend', 'sugg', 'prevSugg', 'updated', 'history'];
 const pick = (o, fs) => { const r = {}; for (const f of fs) if (f in o) r[f] = o[f]; return r; };
 function hashOf(o) {
@@ -1216,11 +1250,12 @@ async function scanLookup(input, lang) {
     const sim = names.length ? Math.max(0, ...names.map(n => nameSim(cn, n))) : 0;
     const numHit = nn && parseInt(e.c.localId, 10) === nn.num;
     if (e.byNum && names.length && sim < 0.4) e.byNum = 0;   // el número solo vale si el nombre se parece algo
+    e.sim = sim; e.numHit = !!numHit;
     e.score = sim + (e.byNum || 0) + (numHit ? 0.25 : 0);
     ranked.push(e);
   }
   ranked.sort((x, y) => y.score - x.score);
-  return { cards: ranked.slice(0, 8).map(e => e.c), names, nn };
+  return { cards: ranked.slice(0, 8).map(e => e.c), names, nn, top: ranked.slice(0, 3).map(e => ({ c: e.c, sim: e.sim, numHit: e.numHit, byNum: e.byNum || 0, score: e.score })) };
 }
 
 async function loadTesseract() {
@@ -1285,42 +1320,44 @@ async function scanFile(file) {
     msg('Preparando la foto…');
     const canvas = await fileToCanvas(file, 2000);
     msg('Cargando el lector de texto (la primera vez tarda un poco)…');
-    const worker = await getOcrWorker(lang === 'en' ? 'eng' : 'spa', m => msg(`Leyendo la carta… ${Math.round((m.progress || 0) * 100)}%`));
-    await worker.setParameters({ tessedit_pageseg_mode: '6' });
-    msg('Leyendo el nombre…');
-    const top = ocrLines((await worker.recognize(bandCanvas(canvas, 0, 0.16))).data);
-    msg('Leyendo el número…');
-    const bottom = ocrLines((await worker.recognize(bandCanvas(canvas, 0.84, 1))).data);
-    let input = { name: top, num: bottom };
-    if (!ocrNameCandidates(top).length && !ocrNumber(bottom)) {   // por si la carta no llena la foto: lee todo
-      msg('Leyendo la foto entera…');
-      await worker.setParameters({ tessedit_pageseg_mode: '3' });
-      const full = ocrLines((await worker.recognize(canvas)).data);
-      input = { name: full, num: full };
-    }
-    msg('Buscando candidatas…');
-    const r = await scanLookup(input, lang);
-    $('sheet').hidden = true;
-    resetResults();
-    searchState = { q: '', lang, setId: '', page: 1 };
-    if (!r.cards.length) { $('searchMsg').textContent = 'No he podido reconocer la carta. Prueba con más luz, sin reflejos y la carta vertical y llenando la foto, o búscala por nombre.'; return; }
-    $('searchMsg').textContent = `Candidatas${r.names[0] ? ` para "${r.names[0]}"` : ''}${r.nn ? ` · ${r.nn.num}/${r.nn.total}` : ''}. Compara con tu carta (colección y número) y toca la correcta o pulsa +.`;
-    renderCardTiles(r.cards, lang);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const r = await recognizeFrame(canvas, lang, msg, true);
+    showScanResults(r, lang, false);
   } catch (e) {
     msg(e.message || 'No se pudo leer la carta. Inténtalo de nuevo.');
   }
 }
 function openScanner() {
   openSheet(`<h2>Escanear carta</h2>
-    <p class="stats">Haz una foto a <b>una sola carta</b>, derecha (en vertical), que llene la foto, con buena luz y sin reflejos. La app lee el nombre y el número y te propone candidatas. Usa el idioma que tengas elegido arriba.</p>
-    <label class="fileBtn scanOpt">📷 Hacer foto<input id="scanCam" type="file" accept="image/*" capture="environment" hidden></label>
+    <p class="stats"><b>Escáner en vivo:</b> apunta la cámara a <b>una sola carta</b>, derecha (en vertical), dentro del marco y con buena luz, sin reflejos. La app lee el nombre y el número y te enseña la carta. O haz una foto. Usa el idioma que tengas elegido arriba.</p>
+    <button class="primary" id="scanLive" type="button">🎥 Escáner en vivo (cámara)</button>
+    <label class="fileBtn scanOpt alt">📷 Hacer foto<input id="scanCam" type="file" accept="image/*" capture="environment" hidden></label>
     <label class="fileBtn scanOpt alt">🖼 Elegir de la galería<input id="scanGal" type="file" accept="image/*" hidden></label>
     <p class="msg" id="scanMsg"></p>
     <p class="msg">La primera vez se descarga el lector de texto (unos 6 MB) y necesita internet.</p>`);
+  $('scanLive').onclick = openLiveScanner;
   for (const id of ['scanCam', 'scanGal']) $(id).onchange = e => { const f = e.target.files[0]; if (f) scanFile(f); e.target.value = ''; };
 }
 $('scanBtn').onclick = openScanner;
+
+// ---------- ¿Está a la venta? Enlaces a las búsquedas ya hechas ----------
+const BUY_SITES = [
+  ['Wallapop', q => `https://es.wallapop.com/app/search?keywords=${q}`],
+  ['Vinted', q => `https://www.vinted.es/catalog?search_text=${q}&order=price_low_to_high`],
+  ['eBay', q => `https://www.ebay.es/sch/i.html?_nkw=${q}&LH_BIN=1&_sop=15`],
+  ['Cardmarket', q => `https://www.cardmarket.com/es/Pokemon/Products/Search?searchString=${q}`]
+];
+function buyLinks(query) {
+  const q = encodeURIComponent(query.trim());
+  return `<div class="sugbox buyBox"><div class="stats"><b>¿Está a la venta?</b> · abre la búsqueda ya hecha. Puedes cambiar el texto:</div>
+    <input class="buyQ" type="text" value="${esc(query.trim())}" style="width:100%;margin:6px 0;padding:8px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--fg);font-size:16px">
+    <div class="copyrow buy4">${BUY_SITES.map(([n, f]) => `<a class="ghost" data-site="${n}" target="_blank" rel="noopener" href="${f(q)}">${n}</a>`).join('')}</div>
+    <p class="stats">Esas webs no permiten traer sus anuncios dentro de la app, así que te lleva a sus resultados (los más baratos primero en Vinted y eBay).</p></div>`;
+}
+document.addEventListener('input', e => {   // al cambiar el texto de la búsqueda se actualizan los enlaces
+  if (!e.target.classList?.contains('buyQ')) return;
+  const q = encodeURIComponent(e.target.value.trim());
+  e.target.closest('.buyBox').querySelectorAll('a[data-site]').forEach(a => { a.href = BUY_SITES.find(x => x[0] === a.dataset.site)[1](q); });
+});
 
 // ---------- Valor graduado (PSA): lo escribes tú ----------
 const gradedItem = (lang, id) => graded.find(g => g.key === `${lang}:${id}`) || null;
@@ -1357,7 +1394,8 @@ function openLightbox(src) {
 }
 
 // ---------- Catálogo de productos sellados (ETB, blisters, displays…) ----------
-// Datos de TCGplayer (USD) que se guardan en data/sealed.json y se convierten a euros con un cambio aproximado.
+// Datos de TCGplayer (USD) guardados en data/sealed.json (catálogo inglés y japonés), convertidos a euros con un cambio aproximado.
+// Cada producto sale UNA vez; sus ediciones (Normal, Pokémon Center, Sam's Club…) van dentro.
 let catalog = null;
 async function loadCatalog() {
   if (catalog) return catalog;
@@ -1365,14 +1403,20 @@ async function loadCatalog() {
   if (!r.ok) throw new Error('No se encuentra data/sealed.json: súbelo a GitHub junto a index.html.');
   const doc = await r.json();
   const clean = t => norm(t).replace(/[-_]/g, ' ').replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ');
-  for (const x of doc.items) x._h = clean(x.n + ' ' + x.g);
-  doc.byId = new Map(doc.items.map(x => [x.i, x]));
+  doc.byId = new Map();
+  for (const g of doc.items) {
+    g.vs = g.v.map(a => ({ i: a[0], e: a[1], p: a[2], l: a[3], o: a[4] }));
+    g._h = clean(`${g.n} ${g.g} ${g.vs.map(v => v.e).join(' ')}`);
+    for (const v of g.vs) doc.byId.set(v.i, { grp: g, v });
+  }
   catalog = doc;
   return doc;
 }
 const catImg = (id, big) => `https://tcgplayer-cdn.tcgplayer.com/product/${id}_${big ? 'in_400x400' : '200w'}.jpg`;
 const catEur = usd => (usd == null ? null : Math.round(usd * catalog.usdEur * 100) / 100);
 const isFuture = it => it.d && it.d > today();
+const PROD_LANGS = [['es', 'Español'], ['en', 'Inglés'], ['ja', 'Japonés'], ['fr', 'Francés'], ['de', 'Alemán'], ['it', 'Italiano'], ['pt', 'Portugués'], ['otro', 'Otro']];
+const prodName = (g, v) => g.n + (v.e && v.e !== 'Normal' ? ` (${v.e})` : '');
 const PROD_SYN = [
   [/\bbooster box\b/g, 'booster box'], [/\bbooster bundle\b/g, 'booster bundle'],
   [/\bcaja(?: de)? entrenador elite\b|\bcaja elite\b|\betbs?\b/g, 'elite trainer box'],
@@ -1383,7 +1427,7 @@ const PROD_SYN = [
   [/\bsobres?\b|\bboosters?\b/g, 'booster pack'],
   [/\blatas?\b/g, 'tin'], [/\bmazos?\b/g, 'deck'], [/\bcolecciones\b|\bcoleccion\b/g, 'collection']
 ];
-async function translateSetNames(n) {   // "llamas espectrales" -> "phantasmal flames" (los productos están en inglés)
+async function translateSetNames(n) {   // "fuegos fantasmales" -> "phantasmal flames" (los productos están en inglés)
   try {
     if (!setList.es) setList.es = (await api('/es/sets')).reverse();
     if (!setList.en) setList.en = (await api('/en/sets')).reverse();
@@ -1402,92 +1446,132 @@ function expandProdQuery(q) {   // "etb" -> "elite trainer box" (como una sola e
     return m ? { t: keep[+m[1]], syn: true } : { t, syn: false };   // syn = es un tipo de producto (etb, blister…)
   });
 }
-let searchMode = 'cards', prodResults = [], prodShown = 0;
+// Busca en el catálogo del idioma elegido (japonés -> catálogo japonés; el resto -> inglés)
+async function prodSearch(q) {
+  const cat = await loadCatalog();
+  const catLang = $('lang').value === 'ja' ? 'ja' : 'en';
+  const pool = cat.items.filter(g => g.l === catLang);
+  const terms = expandProdQuery(await translateSetNames(norm(q)));
+  const rank = g => (g.t === 'Otro' ? 2 : 0) + (isFuture(g) ? 1 : 0);   // primero lo ya publicado
+  const search = list => (list.length ? pool.filter(g => list.every(t => g._h.includes(t.t))) : pool.slice(0, 80));
+  let found = search(terms), relaxed = false;
+  if (!found.length && terms.some(t => t.syn) && terms.some(t => !t.syn)) { found = search(terms.filter(t => !t.syn)); relaxed = found.length > 0; }
+  const sorted = found.map((x, i) => [x, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(a => a[0]);
+  return { cat, catLang, terms, relaxed, results: sorted };
+}
+let searchMode = 'cards', prodResults = [], prodShown = 0, prodLastQuery = '';
 function setSearchMode(m) {
   searchMode = m;
   $('modeCards').classList.toggle('on', m === 'cards');
   $('modeProds').classList.toggle('on', m === 'prods');
   $('searchForm').classList.toggle('prodMode', m === 'prods');
-  $('q').placeholder = m === 'prods' ? 'ETB, blister, bundle, UPC… (ej. ETB Llamas Espectrales)' : 'Nombre de la carta (ej. Gengar). Vacío = toda la colección';
+  $('q').placeholder = m === 'prods' ? 'ETB, blister, bundle, UPC… (ej. ETB Prismatic Evolutions)' : 'Nombre de la carta (ej. Gengar). Vacío = toda la colección';
   hideSug(); resetResults(); prodResults = [];
 }
 $('modeCards').onclick = () => setSearchMode('cards');
 $('modeProds').onclick = () => setSearchMode('prods');
 async function runProdSearch(q) {
   resetResults();
+  prodLastQuery = q;
   $('searchMsg').textContent = 'Buscando…';
   try {
-    const cat = await loadCatalog();
-    const terms = expandProdQuery(await translateSetNames(norm(q)));   // palabras y expresiones
-    const rank = x => (x.t === 'Otro' ? 2 : 0) + (isFuture(x) ? 1 : 0);   // primero lo ya publicado y no "case"; luego preventas y cajas de cartón
-    const search = list => (list.length ? cat.items.filter(x => list.every(t => x._h.includes(t.t))) : cat.items.slice(0, 80));
-    let found = search(terms), relaxed = false;
-    if (!found.length && terms.some(t => t.syn) && terms.some(t => !t.syn)) { found = search(terms.filter(t => !t.syn)); relaxed = found.length > 0; }
-    const tokens = terms;
-    prodResults = found.map((x, i) => [x, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(a => a[0]);
-    prodShown = 0;
+    const r = await prodSearch(q);
+    prodResults = r.results; prodShown = 0;
     if (!prodResults.length) { $('searchMsg').textContent = 'Sin resultados. Prueba con menos palabras (ej. "etb", "blister", el nombre de la colección).'; return; }
-    $('searchMsg').textContent = `${relaxed ? 'No hay ese tipo de producto para esa colección; te enseño todo lo de la colección. ' : ''}${tokens.length ? prodResults.length + ' productos' : 'Últimos productos del catálogo'} · precios de TCGplayer (EE. UU., USD) convertidos a euros. Catálogo actualizado el ${String(cat.updated).slice(0, 10)}.`;
+    const lang = $('lang').value;
+    const note = lang === 'ja' ? 'Catálogo japonés.' : lang === 'en' ? 'Catálogo inglés.' : 'Hay catálogo en inglés y japonés; para otros idiomas te enseño el inglés como referencia y eliges el idioma de tu producto al añadirlo.';
+    $('searchMsg').textContent = `${r.relaxed ? 'No hay ese tipo de producto para esa colección; te enseño todo lo de la colección. ' : ''}${r.terms.length ? prodResults.length + ' productos' : 'Últimos productos del catálogo'}. ${note} Precios de TCGplayer (USD) pasados a euros. Catálogo del ${String(r.cat.updated).slice(0, 10)}.`;
     showMoreProds();
   } catch (e) { $('searchMsg').textContent = e.message || 'No se pudo cargar el catálogo.'; }
 }
 function showMoreProds() {
   const chunk = prodResults.slice(prodShown, prodShown + 24);
   prodShown += chunk.length;
-  for (const it of chunk) {
+  for (const g of chunk) {
     const el = document.createElement('div');
     el.className = 'card resCard prodCard';
     el.setAttribute('role', 'button');
-    el.innerHTML = `<img loading="lazy" src="${esc(catImg(it.i))}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg',textContent:'Sin imagen'}))">
-      <div class="nm">${esc(it.n)}</div><div class="sub"><b class="setname">${esc(it.g)}</b><br>${esc(it.t)}${isFuture(it) ? ' · aún no ha salido' : ''}</div>
-      <div class="pr"><div class="pl sg"><span>Mercado ≈</span><b>${eur(catEur(it.p))}</b></div>
-        <div class="pl"><span>Desde ≈</span><b>${eur(catEur(it.l))}</b></div>
-        <div class="pl"><span>USD</span><b>${it.p.toFixed(2)} $</b></div></div>
+    el.innerHTML = `<img loading="lazy" src="${esc(catImg(g.vs[0].i))}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'noimg',textContent:'Sin imagen'}))">
+      <div class="nm">${esc(g.n)} <span class="badge">${g.l === 'ja' ? 'JA' : 'EN'}</span></div>
+      <div class="sub"><b class="setname">${esc(g.g)}</b><br>${esc(g.t)}${isFuture(g) ? ' · aún no ha salido' : ''}</div>
+      <div class="pr">${g.vs.slice(0, 3).map((v, k) => `<div class="pl ${k === 0 ? 'sg' : ''}"><span>${esc(v.e)} ≈</span><b>${eur(catEur(v.p))}</b></div>`).join('')}
+        ${g.vs.length > 3 ? `<div class="pl"><span>+${g.vs.length - 3} ediciones</span></div>` : ''}</div>
       <button type="button" class="addq" aria-label="Añadir a mis productos">+</button>
       <button type="button" class="addw" aria-label="Añadir a mi lista de deseos">♡</button>`;
-    el.onclick = () => openCatalogItem(it);
-    el.querySelector('.addq').onclick = e => { e.stopPropagation(); addCatalogProduct(it); toast(`Añadido: ${it.n}`); };
-    el.querySelector('.addw').onclick = e => { e.stopPropagation(); addWishProd(it); };
+    el.onclick = () => openCatalogItem(g);
+    el.querySelector('.addq').onclick = e => {
+      e.stopPropagation();
+      if (g.vs.length > 1) { openCatalogItem(g); return; }   // hay varias ediciones: que elijas cuál
+      addCatalogProduct(g, g.vs[0], { lang: defaultProdLang(g) }); toast(`Añadido: ${prodName(g, g.vs[0])}`);
+    };
+    el.querySelector('.addw').onclick = e => { e.stopPropagation(); if (g.vs.length > 1) openCatalogItem(g); else addWishProd(g, g.vs[0]); };
     $('results').appendChild(el);
   }
   $('moreBtn').hidden = prodShown >= prodResults.length;
 }
+const defaultProdLang = g => { const l = $('lang').value; return PROD_LANGS.some(x => x[0] === l) ? l : g.l; };
 function newProduct(o) {
   const qty = o.qty || 1, date = o.date || today();
   return { id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: o.name, type: o.type || PROD_TYPES[0], lang: o.lang || 'en', qty,
-    costTotal: o.cost != null ? o.cost * qty : 0, costQty: o.cost != null ? qty : 0, value: o.value ?? null, autoValue: !!o.catId, catId: o.catId || null,
+    costTotal: o.cost != null ? o.cost * qty : 0, costQty: o.cost != null ? qty : 0, value: o.value ?? null, autoValue: !!o.auto, catId: o.catId || null,
     date, note: '', photo: o.photo || null, buys: [{ date, qty, cost: o.cost ?? null }] };
 }
-function addCatalogProduct(it, qty = 1, cost = null, date = today()) {
-  const ex = prods.find(p => p.catId === it.i);
+// Añade un producto del catálogo. Si ya tienes ese mismo (misma edición e idioma), suma unidades.
+function addCatalogProduct(g, v, o = {}) {
+  const lang = o.lang || g.l, qty = o.qty || 1, cost = o.cost ?? null, date = o.date || today();
+  const ex = prods.find(p => p.catId === v.i && p.lang === lang);
   if (ex) {
     ex.qty += qty;
     if (cost != null) { ex.costTotal = (ex.costTotal || 0) + cost * qty; ex.costQty = (ex.costQty || 0) + qty; }
     (ex.buys = ex.buys || []).push({ date, qty, cost });
-  } else prods.push(newProduct({ name: it.n, type: it.t, qty, cost, date, value: catEur(it.p), catId: it.i, photo: catImg(it.i, true) }));
+  } else {
+    const ref = catEur(v.p);
+    const auto = o.auto ?? (lang === g.l);   // si el idioma coincide con el del catálogo, el valor se actualiza solo
+    prods.push(newProduct({ name: prodName(g, v), type: g.t, lang, qty, cost, date, value: o.value ?? ref, auto, catId: v.i, photo: catImg(v.i, true) }));
+  }
   save(); renderTotals(); if (!$('viewColl').hidden) renderColl();
 }
-function openCatalogItem(it) {
-  const form = { qty: '1', cost: '', date: today() };
-  openSheet(`<div class="detail"><img class="sheetImgSm" src="${esc(catImg(it.i, true))}" alt="">
-      <div><h2>${esc(it.n)}</h2><div class="stats">${esc(it.g)}<br>${esc(it.t)}${it.d ? ' · ' + esc(it.d) : ''}${isFuture(it) ? ' (aún no ha salido: precio de preventa)' : ''}</div></div></div>
-    <table class="ptable"><tr class="main"><td>Mercado (TCGplayer) ≈</td><td>${eur(catEur(it.p))}</td></tr>
-      <tr><td>Oferta más barata ≈</td><td>${eur(catEur(it.l))}</td></tr><tr><td>Precio en USD</td><td>${it.p.toFixed(2)} $</td></tr></table>
-    <p class="stampnote">Es el precio de TCGplayer (EE. UU., producto en inglés) pasado a euros con el cambio de la fecha del catálogo. En Europa, o si tu producto está en español, el precio real puede ser distinto: compruébalo en Cardmarket.</p>
-    <div class="form">
-      <label>Cantidad<input id="cpQty" type="number" min="1" inputmode="numeric" value="1"></label>
-      <label>Precio pagado por unidad (€) · vacío = regalo (0 €)<input id="cpCost" type="text" inputmode="decimal"></label>
-      <label>Fecha de compra<input id="cpDate" type="date" value="${today()}"></label></div>
-    <button class="primary" id="cpAdd">Añadir a mis productos</button>
-    <button class="ghost" id="cpWish" type="button">♡ Añadir a mi lista de deseos</button>
-    <a class="cmlink" target="_blank" rel="noopener" href="https://www.cardmarket.com/es/Pokemon/Products/Search?searchString=${encodeURIComponent(it.n)}">Buscar en Cardmarket ↗</a>
-    <a class="cmlink" target="_blank" rel="noopener" href="https://www.tcgplayer.com/product/${it.i}">Ver en TCGplayer ↗</a>`);
-  const si = document.querySelector('.sheetImgSm'); if (si) si.onclick = () => openLightbox(si.src);
-  $('cpAdd').onclick = () => {
-    addCatalogProduct(it, Math.max(1, parseInt($('cpQty').value, 10) || 1), parseNum($('cpCost').value), $('cpDate').value || today());
-    $('cpAdd').textContent = 'Añadido ✓';
+function openCatalogItem(g) {
+  const q = norm(prodLastQuery || '');
+  let idx = g.vs.findIndex(v => v.e !== 'Normal' && q.includes(norm(v.e)));   // si buscaste "pokemon center", sale esa edición
+  if (idx < 0) idx = 0;
+  const st = { idx, qty: '1', cost: '', date: today(), lang: defaultProdLang(g), value: null, touched: false };
+  const draw = () => {
+    const v = g.vs[st.idx], ref = catEur(v.p), auto = st.lang === g.l;
+    if (!st.touched) st.value = numStr(ref);
+    const catName = g.l === 'ja' ? 'japonés' : 'inglés';
+    openSheet(`<div class="detail"><img class="sheetImgSm" src="${esc(catImg(v.i, true))}" alt="">
+        <div><h2>${esc(g.n)}</h2><div class="stats">${esc(g.g)}<br>${esc(g.t)}${g.d ? ' · ' + esc(g.d) : ''}${isFuture(g) ? ' (aún no ha salido: precio de preventa)' : ''}<br>Catálogo ${catName}</div></div></div>
+      <div class="form">
+        <label>Edición<select id="cpEd">${g.vs.map((x, i) => `<option value="${i}" ${i === st.idx ? 'selected' : ''}>${esc(x.e)} · ≈ ${eur(catEur(x.p))}</option>`).join('')}</select></label>
+        <label>Idioma de tu producto<select id="cpLang">${PROD_LANGS.map(([c, n]) => `<option value="${c}" ${c === st.lang ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      </div>
+      <table class="ptable"><tr class="main"><td>Mercado (TCGplayer) ≈</td><td>${eur(ref)}</td></tr>
+        <tr><td>Oferta más barata ≈</td><td>${eur(catEur(v.l))}</td></tr><tr><td>Precio en USD</td><td>${v.p.toFixed(2)} $</td></tr></table>
+      <p class="stampnote">${auto ? `El valor de este producto se actualizará solo desde el catálogo (TCGplayer, EE. UU., USD pasado a euros). En Europa el precio real puede ser distinto: compruébalo en Cardmarket.`
+        : `El catálogo es ${catName}: este precio es solo una referencia para tu producto en ${esc(PROD_LANGS.find(x => x[0] === st.lang)[1])}. Ajusta abajo el valor real; no se actualizará solo.`}</p>
+      <div class="form">
+        <label>Cantidad<input id="cpQty" type="number" min="1" inputmode="numeric" value="${esc(st.qty)}"></label>
+        <label>Precio pagado por unidad (€) · vacío = regalo (0 €)<input id="cpCost" type="text" inputmode="decimal" value="${esc(st.cost)}"></label>
+        <label>Valor actual por unidad (€)<input id="cpValue" type="text" inputmode="decimal" value="${esc(st.value)}"></label>
+        <label>Fecha de compra<input id="cpDate" type="date" value="${esc(st.date)}"></label></div>
+      <button class="primary" id="cpAdd">Añadir a mis productos</button>
+      <button class="ghost" id="cpWish" type="button">♡ Añadir a mi lista de deseos</button>
+      ${buyLinks(`${prodName(g, v)} pokemon`)}
+      <a class="cmlink" target="_blank" rel="noopener" href="https://www.tcgplayer.com/product/${v.i}">Ver en TCGplayer ↗</a>`);
+    for (const [id, k] of [['cpQty', 'qty'], ['cpCost', 'cost'], ['cpDate', 'date']]) $(id).oninput = $(id).onchange = () => { st[k] = $(id).value; };
+    $('cpValue').oninput = () => { st.value = $('cpValue').value; st.touched = true; };
+    $('cpEd').onchange = () => { st.idx = +$('cpEd').value; st.touched = false; draw(); };
+    $('cpLang').onchange = () => { st.lang = $('cpLang').value; draw(); };
+    const si = document.querySelector('.sheetImgSm'); if (si) si.onclick = () => openLightbox(si.src);
+    $('cpAdd').onclick = () => {
+      const val = parseNum(st.value);
+      addCatalogProduct(g, v, { lang: st.lang, qty: Math.max(1, parseInt(st.qty, 10) || 1), cost: parseNum(st.cost), date: st.date || today(), value: val ?? ref, auto: auto && (val == null || val === ref) });
+      $('cpAdd').textContent = 'Añadido ✓';
+    };
+    $('cpWish').onclick = () => addWishProd(g, v);
   };
-  $('cpWish').onclick = () => addWishProd(it);
+  draw();
 }
 // Los productos del catálogo con valor automático se actualizan al abrir la app
 async function refreshCatalogValues() {
@@ -1496,12 +1580,12 @@ async function refreshCatalogValues() {
     const cat = await loadCatalog();
     let changed = false;
     for (const p of prods) {
-      const it = p.catId && p.autoValue ? cat.byId.get(p.catId) : null;
-      if (it) { const v = catEur(it.p); if (v !== p.value) { p.value = v; changed = true; } }
+      const hit = p.catId && p.autoValue ? cat.byId.get(p.catId) : null;
+      if (hit) { const val = catEur(hit.v.p); if (val !== p.value) { p.value = val; changed = true; } }
     }
     for (const w of wish) {
-      const it = w.kind === 'prod' ? cat.byId.get(w.catId) : null;
-      if (it) { const v = catEur(it.p); if (v !== w.price) { w.price = v; w.low = catEur(it.l); w.updated = Date.now(); changed = true; } }
+      const hit = w.kind === 'prod' ? cat.byId.get(w.catId) : null;
+      if (hit) { const val = catEur(hit.v.p); if (val !== w.price) { w.price = val; w.low = catEur(hit.v.l); w.updated = Date.now(); changed = true; } }
     }
     if (changed) { save(); renderTotals(); if (!$('viewColl').hidden) renderColl(); if (!$('viewWish').hidden) renderWish(); }
   } catch {}
@@ -1518,12 +1602,12 @@ function addWishCard(card, lang, variantId) {
     image: cardImage(card), target: null, note: '', added: today(), price: p?.value ?? null, sugg: p?.sugg ?? null, low: p?.low ?? null, trend: p?.trend ?? null, updated: Date.now() });
   save(); wishCount(); toast(`♡ ${card.name}: añadida a deseos`);
 }
-async function addWishProd(it) {
-  const key = `wp:${it.i}`;
+async function addWishProd(g, v) {
+  const key = `wp:${v.i}`;
   if (wish.find(w => w.key === key)) { toast('Ya está en tu lista de deseos'); return; }
   await loadCatalog();
-  wish.push({ key, kind: 'prod', catId: it.i, name: it.n, type: it.t, group: it.g, image: catImg(it.i), target: null, note: '', added: today(), price: catEur(it.p), low: catEur(it.l), updated: Date.now() });
-  save(); wishCount(); toast(`♡ ${it.n}: añadido a deseos`);
+  wish.push({ key, kind: 'prod', catId: v.i, name: prodName(g, v), type: g.t, group: g.g, image: catImg(v.i), target: null, note: '', added: today(), price: catEur(v.p), low: catEur(v.l), updated: Date.now() });
+  save(); wishCount(); toast(`♡ ${prodName(g, v)}: añadido a deseos`);
 }
 async function quickWish(lang, id, btn) {
   btn.disabled = true;
@@ -1566,7 +1650,7 @@ function renderWish() {
 async function markOwned(w) {
   try {
     if (w.kind === 'card') addCardToColl(await getCard(w.lang, w.id), w.lang, w.variantId);
-    else { const it = (await loadCatalog()).byId.get(w.catId); if (it) addCatalogProduct(it); else prods.push(newProduct({ name: w.name, type: w.type, value: w.price })); }
+    else { const hit = (await loadCatalog()).byId.get(w.catId); if (hit) addCatalogProduct(hit.grp, hit.v, { lang: defaultProdLang(hit.grp) }); else prods.push(newProduct({ name: w.name, type: w.type, value: w.price })); }
     wish = wish.filter(x => x !== w); save(); renderWish(); renderTotals();
     toast(`Añadido a tu colección: ${w.name}`);
   } catch { toast('No se pudo mover. Inténtalo de nuevo.'); }
@@ -1580,6 +1664,7 @@ function openWish(w) {
     <button class="primary" id="wSave">Guardar</button>
     <button class="ghost" id="wOwn" type="button">✓ Ya la tengo (pasar a mi colección)</button>
     ${w.kind === 'card' ? '<button class="ghost" id="wCard" type="button">Ver ficha de la carta</button>' : `<a class="cmlink" target="_blank" rel="noopener" href="https://www.cardmarket.com/es/Pokemon/Products/Search?searchString=${encodeURIComponent(w.name)}">Buscar en Cardmarket ↗</a>`}
+    ${buyLinks(w.kind === 'card' ? `${w.name} ${String(w.id).split('-').pop()} pokemon` : `${w.name} pokemon`)}
     <button class="danger" id="wDel" style="margin-top:8px">Quitar de deseos</button>`);
   const si = document.querySelector('.sheetImg'); if (si) si.onclick = () => openLightbox(si.src);
   $('wSave').onclick = () => { w.target = parseNum($('wTarget').value); w.note = $('wNote').value.trim(); save(); renderWish(); $('wSave').textContent = 'Guardado ✓'; };
@@ -1605,6 +1690,212 @@ async function refreshWish() {
   await refreshCatalogValues();
   save(); if (!$('viewWish').hidden) renderWish();
   wishRefreshing = false;
+}
+
+// ---------- Escáner en vivo (cámara) ----------
+// Abre la cámara con un marco con forma de carta. Cada medio segundo lee el nombre (arriba) y el número (abajo) del
+// contenido del marco; cuando dos lecturas seguidas coinciden, o una coincide muy bien, se para y te enseña la carta.
+function guideRect(cw, ch) {   // marco centrado con proporción de carta (63 x 88 mm), en píxeles de pantalla
+  let h = ch * 0.72, w = h * 0.716;
+  if (w > cw * 0.88) { w = cw * 0.88; h = w / 0.716; }
+  return { x: (cw - w) / 2, y: (ch - h) / 2, w, h };
+}
+function videoCrop(video, cw, ch) {   // el marco, pasado a píxeles del vídeo (el vídeo se ve "cubriendo" la pantalla)
+  const g = guideRect(cw, ch), vw = video.videoWidth, vh = video.videoHeight;
+  const s = Math.max(cw / vw, ch / vh), ox = (cw - vw * s) / 2, oy = (ch - vh * s) / 2;
+  let sx = (g.x - ox) / s, sy = (g.y - oy) / s, sw = g.w / s, sh = g.h / s;
+  sx = Math.max(0, sx); sy = Math.max(0, sy); sw = Math.min(vw - sx, sw); sh = Math.min(vh - sy, sh);
+  return { sx, sy, sw, sh };
+}
+function grabGuideCanvas(video, cw, ch, maxW = 1100) {
+  const r = videoCrop(video, cw, ch), k = Math.min(1, maxW / r.sw);
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(r.sw * k)); c.height = Math.max(1, Math.round(r.sh * k));
+  c.getContext('2d').drawImage(video, r.sx, r.sy, r.sw, r.sh, 0, 0, c.width, c.height);
+  return c;
+}
+// Lee un fotograma (nombre arriba, número abajo) y busca candidatas
+async function recognizeFrame(canvas, lang, onMsg = () => {}, allowFull = false) {
+  const worker = await getOcrWorker(lang === 'en' ? 'eng' : 'spa', m => onMsg(`Leyendo… ${Math.round((m.progress || 0) * 100)}%`));
+  await worker.setParameters({ tessedit_pageseg_mode: '6' });
+  const top = ocrLines((await worker.recognize(bandCanvas(canvas, 0, 0.16))).data);
+  const bottom = ocrLines((await worker.recognize(bandCanvas(canvas, 0.84, 1))).data);
+  let input = { name: top, num: bottom };
+  if (allowFull && !ocrNameCandidates(top).length && !ocrNumber(bottom)) {   // por si la carta no llena la foto: lee todo
+    await worker.setParameters({ tessedit_pageseg_mode: '3' });
+    const full = ocrLines((await worker.recognize(canvas)).data);
+    input = { name: full, num: full };
+  }
+  return scanLookup(input, lang);
+}
+function showScanResults(r, lang, found) {
+  $('sheet').hidden = true;
+  resetResults();
+  searchState = { q: '', lang, setId: '', page: 1 };
+  if (!r || !r.cards.length) { $('searchMsg').textContent = 'No he podido reconocer la carta. Prueba con más luz, sin reflejos, la carta derecha y llenando el marco, o búscala por nombre.'; return; }
+  $('searchMsg').textContent = `${found ? '✓ Detectada. ' : 'Candidatas. '}${r.names[0] ? `Leí "${r.names[0]}"` : ''}${r.nn ? ` · ${r.nn.num}/${r.nn.total}` : ''}. Compara con tu carta (colección y número) y toca la correcta o pulsa +.`;
+  renderCardTiles(r.cards, lang);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+let liveRun = false;
+const isConfident = r => { const t = r.top?.[0]; return !!t && t.sim >= 0.8 && (t.numHit || t.byNum > 0); };
+async function openLiveScanner() {
+  const lang = $('lang').value;
+  const msgSheet = t => { const el = $('scanMsg'); if (el) el.textContent = t; };
+  if (lang === 'ja') { msgSheet('El escáner funciona de momento en español e inglés. Cambia el idioma y repite.'); return; }
+  if (!navigator.mediaDevices?.getUserMedia) { msgSheet('Este navegador no permite usar la cámara en vivo. Usa "Hacer foto".'); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false }); }
+  catch (e) { msgSheet(/denied|permission|notallowed/i.test(String(e.name) + e.message) ? 'No tengo permiso para usar la cámara. Actívalo en los ajustes del navegador o usa "Hacer foto".' : 'No se pudo abrir la cámara. Usa "Hacer foto".'); return; }
+  $('sheet').hidden = true;
+  const ov = document.createElement('div');
+  ov.className = 'liveScan'; ov.id = 'liveScan';
+  ov.innerHTML = `<video playsinline muted autoplay></video><div class="guide"></div>
+    <div class="liveBar"><p id="liveMsg">Coloca la carta dentro del marco, derecha y sin reflejos.</p>
+      <div class="liveBtns"><button id="liveShot" type="button">Capturar ahora</button><button id="liveClose" type="button">Cerrar</button></div></div>`;
+  document.body.appendChild(ov);
+  const video = ov.querySelector('video'), guide = ov.querySelector('.guide');
+  const say = t => { const el = ov.querySelector('#liveMsg'); if (el) el.textContent = t; };
+  const place = () => { const g = guideRect(ov.clientWidth, ov.clientHeight); Object.assign(guide.style, { left: g.x + 'px', top: g.y + 'px', width: g.w + 'px', height: g.h + 'px' }); };
+  place(); window.addEventListener('resize', place);
+  video.srcObject = stream;
+  try { await video.play(); } catch {}
+  let force = false;
+  liveRun = true;
+  const close = () => { liveRun = false; window.removeEventListener('resize', place); stream.getTracks().forEach(t => t.stop()); video.srcObject = null; ov.remove(); };
+  ov.querySelector('#liveClose').onclick = close;
+  ov.querySelector('#liveShot').onclick = () => { force = true; say('Capturando…'); };
+  say('Cargando el lector de texto (la primera vez tarda un poco)…');
+  let tries = 0, best = null, lastId = null;
+  try {
+    while (liveRun && tries < 14) {
+      await sleepMs(force ? 0 : 500);
+      if (!liveRun) return;
+      if (!video.videoWidth) continue;
+      tries++;
+      say(`Leyendo la carta… (intento ${tries})`);
+      const r = await recognizeFrame(grabGuideCanvas(video, ov.clientWidth, ov.clientHeight), lang, say);
+      if (!liveRun) return;
+      if (r.cards.length && (!best || (r.top[0]?.score || 0) > (best.top[0]?.score || 0))) best = r;
+      const t = r.top?.[0];
+      if (t && isConfident(r) && (t.c.id === lastId || (t.sim >= 0.92 && t.numHit))) { navigator.vibrate?.(60); close(); showScanResults(r, lang, true); return; }
+      lastId = t && isConfident(r) ? t.c.id : null;
+      if (force) { close(); showScanResults(best, lang, false); return; }
+      say('No lo tengo claro. Acerca o aleja un poco la carta y evita reflejos…');
+    }
+    close(); showScanResults(best, lang, false);
+  } catch (e) {
+    close(); $('searchMsg').textContent = e.message || 'No se pudo leer la carta. Inténtalo de nuevo.';
+  }
+}
+
+// ---------- Estado de la carta (esquinas, bordes, superficie, dobleces, centrado) ----------
+// La app NO detecta marcas sola (con la cámara del móvil no es fiable): te guía para evaluarlas y te ayuda a medir el centrado.
+const CONDS = [['MT', 'Mint'], ['NM', 'Near Mint'], ['EX', 'Excellent'], ['GD', 'Good'], ['LP', 'Light Played'], ['PL', 'Played'], ['PO', 'Poor']];
+const COND_LABEL = { MT: 'Mint (MT)', NM: 'Near Mint (NM)', EX: 'Excelente (EX)', GD: 'Buena (GD)', LP: 'Poco jugada (LP)', PL: 'Jugada (PL)', PO: 'Mala (PO)' };
+const COND_DEFAULT_MULT = { MT: 1, NM: 1, EX: 0.9, GD: 0.8, LP: 0.7, PL: 0.5, PO: 0.3 };
+const CHECK = [
+  ['corners', 'Esquinas', ['Perfectas, sin blanco', 'Algún punto blanco muy pequeño', 'Blanqueo visible en varias', 'Redondeadas, dobladas o aplastadas']],
+  ['edges', 'Bordes', ['Limpios', 'Pequeños puntos blancos', 'Blanqueo claro o melladuras', 'Muy desgastados o pelados']],
+  ['surface', 'Superficie', ['Sin marcas (mirándola con luz)', 'Rozaduras o arañazos muy leves', 'Arañazos visibles o marcas de impresión', 'Arañazos profundos, manchas o holo rayado']],
+  ['creases', 'Dobleces y arrugas', ['Ninguno', 'Marca leve (solo se ve inclinándola)', 'Doblez visible', 'Arruga marcada, rotura o agua']],
+  ['centering', 'Centrado', ['Muy bueno (55/45 o mejor)', 'Bueno (hasta 60/40)', 'Regular (hasta 70/30)', 'Malo (peor que 70/30)']]
+];
+function gradeFromCheck(ch) {
+  const v = k => +ch[k] || 0, sum = CHECK.reduce((a, [k]) => a + v(k) + (k === 'creases' ? v(k) : 0), 0), mx = Math.max(...CHECK.map(([k]) => v(k))), cr = v('creases');
+  if (sum === 0) return 'MT';
+  if (sum <= 2 && mx <= 1) return 'NM';
+  if (sum <= 4 && mx <= 2 && cr <= 1) return 'EX';
+  if (sum <= 6 && mx <= 2 && cr <= 1) return 'GD';
+  if (sum <= 9 && cr <= 2) return 'LP';
+  if (sum <= 12) return 'PL';
+  return 'PO';
+}
+function psaHint(ch) {   // orientación muy aproximada: PSA decide con sus propios criterios
+  const v = k => +ch[k] || 0, sum = CHECK.reduce((a, [k]) => a + v(k), 0);
+  if (v('creases') >= 2) return 'PSA 1–4';
+  if (sum === 0) return 'PSA 10 posible'; if (sum <= 1) return 'PSA 9–10'; if (sum <= 2) return 'PSA 8–9';
+  if (sum <= 4) return 'PSA 7–8'; if (sum <= 6) return 'PSA 5–6'; if (sum <= 9) return 'PSA 3–4'; return 'PSA 1–2';
+}
+function centeringLevel(worst) {   // worst = % del lado grande (50 = perfecto)
+  return worst <= 55.5 ? 0 : worst <= 60.5 ? 1 : worst <= 70.5 ? 2 : 3;
+}
+function openCondition(c) {
+  const ch = { ...(c.condCheck || {}) };
+  const base = (valMode === 'sugg' ? (c.sugg ?? c.price) : c.price) ?? c.manual ?? null;
+  const draw = () => {
+    const cond = gradeFromCheck(ch);
+    openSheet(`<h2>Estado de la carta</h2><p class="stats">${esc(c.name)} · ${esc(c.set)}</p>
+      <p class="stampnote">Evalúa con luz fuerte, la carta fuera de la funda. Mira esquinas y bordes de cerca, y la superficie inclinándola. La app <b>no detecta marcas sola</b>: no es fiable con la cámara de un móvil. Te guía y te ayuda a medir el centrado.</p>
+      <div class="form">${CHECK.map(([k, n, opts]) => `<label>${n}<select data-k="${k}">${opts.map((o, i) => `<option value="${i}" ${(+ch[k] || 0) === i ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`).join('')}</div>
+      <div class="sugbox"><div class="stats">Estado sugerido</div><div class="big">${cond} <small class="stats">${esc(CONDS.find(x => x[0] === cond)[1])}</small></div>
+        <div class="stats">Orientación PSA: <b>${psaHint(ch)}</b> (aproximada)</div>
+        ${base != null ? `<div class="stats">Valor por estado: <b>${eur(Math.round(base * (condMult[cond] ?? 1) * 100) / 100)}</b> (${Math.round((condMult[cond] ?? 1) * 100)} % del precio de mercado, que es para estado NM)</div>` : ''}</div>
+      <button class="primary" id="cdSave">Guardar este estado</button>
+      <button class="ghost" id="cdLupa" type="button">🔎 Revisar con foto (lupa y medir centrado)</button>
+      <details class="backup"><summary>Cuánto vale menos cada estado</summary>
+        <p class="stats">Porcentaje del precio de mercado. Son cifras orientativas que puedes cambiar.</p>
+        <div class="gradeGrid" style="grid-template-columns:repeat(4,1fr)">${CONDS.map(([k]) => `<label>${k}<input data-m="${k}" type="text" inputmode="decimal" value="${Math.round((condMult[k] ?? 1) * 100)}"></label>`).join('')}</div>
+        <label class="chk"><input id="cdAdj" type="checkbox" ${condAdjust ? 'checked' : ''}> Ajustar el valor de mi colección según el estado de cada carta</label>
+        <button class="ghost" id="cdMult" type="button">Guardar porcentajes</button></details>`);
+    document.querySelectorAll('select[data-k]').forEach(sel => sel.onchange = () => { ch[sel.dataset.k] = +sel.value; draw(); });
+    $('cdSave').onclick = () => { c.condCheck = { ...ch }; c.cond = gradeFromCheck(ch); save(); renderColl(); toast(`Estado guardado: ${c.cond}`); openCardChart(c); };
+    $('cdLupa').onclick = () => openInspector(c, lvl => { ch.centering = lvl; draw(); });
+    $('cdMult').onclick = () => {
+      document.querySelectorAll('input[data-m]').forEach(i => { const n = parseNum(i.value); if (n != null) condMult[i.dataset.m] = Math.max(0, Math.min(1.5, n / 100)); });
+      condAdjust = $('cdAdj').checked;
+      localStorage.setItem('tcg-cond-mult', JSON.stringify(condMult)); localStorage.setItem('tcg-cond-adjust', condAdjust ? '1' : '0');
+      renderTotals(); renderColl(); $('cdMult').textContent = 'Guardado ✓';
+    };
+  };
+  draw();
+}
+const CENTER_STEPS = ['Toca el borde EXTERIOR IZQUIERDO de la carta', 'Toca donde TERMINA el borde de la carta por la IZQUIERDA (donde empieza el dibujo)', 'Toca donde termina el borde por la DERECHA (donde acaba el dibujo)', 'Toca el borde EXTERIOR DERECHO de la carta',
+  'Toca el borde EXTERIOR SUPERIOR de la carta', 'Toca donde termina el borde por ARRIBA (donde empieza el dibujo)', 'Toca donde termina el borde por ABAJO', 'Toca el borde EXTERIOR INFERIOR de la carta'];
+function centeringFromTaps(t) {   // t: 8 toques (fracciones 0..1): x1..x4 e y1..y4
+  const lr = [t[1].x - t[0].x, t[3].x - t[2].x], tb = [t[5].y - t[4].y, t[7].y - t[6].y];
+  const pct = a => { const s = a[0] + a[1]; return s > 0 ? Math.round((Math.max(a[0], a[1]) / s) * 100) : null; };
+  return { lr: pct(lr), tb: pct(tb), lrArr: lr, tbArr: tb };
+}
+function openInspector(c, onCentering) {
+  openSheet(`<h2>Revisar con foto</h2>
+    <p class="stats">Haz o elige una foto de la carta, <b>sola, de frente, con buena luz</b>. No se guarda: es solo para mirarla de cerca y medir el centrado.</p>
+    <label class="fileBtn scanOpt">📷 Hacer foto<input id="inCam" type="file" accept="image/*" capture="environment" hidden></label>
+    <label class="fileBtn scanOpt alt">🖼 Elegir de la galería<input id="inGal" type="file" accept="image/*" hidden></label><div id="inBox"></div>`);
+  const load = f => {
+    const url = URL.createObjectURL(f);
+    $('inBox').innerHTML = `<div class="lupaCtl"><label>Zoom <input id="inZoom" type="range" min="100" max="500" value="100" step="10"></label>
+        <label class="chk"><input id="inEnh" type="checkbox"> Realzar marcas (más contraste)</label>
+        <label class="chk"><input id="inBw" type="checkbox"> Blanco y negro</label></div>
+      <div class="lupa" id="lupa"><div class="lupaIn" id="lupaIn"><img id="lupaImg" src="${url}" alt=""></div></div>
+      <div class="sugbox"><div class="stats"><b>Medir centrado</b></div><p class="stats" id="inStep">Pulsa "Empezar" y toca los puntos que te indico sobre la foto (puedes ampliar para tocar con precisión).</p>
+        <button class="ghost" id="inStart" type="button">Empezar a medir</button><div class="stats" id="inRes"></div></div>`;
+    const img = $('lupaImg'), box = $('lupaIn');
+    const apply = () => {
+      box.style.width = $('inZoom').value + '%';
+      img.style.filter = [$('inEnh').checked ? 'contrast(1.7) brightness(1.08) saturate(0.7)' : '', $('inBw').checked ? 'grayscale(1)' : ''].filter(Boolean).join(' ');
+    };
+    for (const id of ['inZoom', 'inEnh', 'inBw']) $(id).oninput = $(id).onchange = apply;
+    let taps = [], measuring = false;
+    const mark = (x, y) => { const d = document.createElement('i'); d.className = 'tapDot'; d.style.left = x * 100 + '%'; d.style.top = y * 100 + '%'; box.appendChild(d); };
+    $('inStart').onclick = () => { taps = []; measuring = true; box.querySelectorAll('.tapDot').forEach(d => d.remove()); $('inRes').textContent = ''; $('inStep').textContent = `1/8 · ${CENTER_STEPS[0]}`; };
+    img.onclick = e => {
+      if (!measuring) return;
+      const r = img.getBoundingClientRect();
+      const p = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+      taps.push(p); mark(p.x, p.y);
+      if (taps.length < 8) { $('inStep').textContent = `${taps.length + 1}/8 · ${CENTER_STEPS[taps.length]}`; return; }
+      measuring = false;
+      const m = centeringFromTaps(taps);
+      if (m.lr == null || m.tb == null || m.lrArr.some(v => v <= 0) || m.tbArr.some(v => v <= 0)) { $('inStep').textContent = 'Los puntos no cuadran (revisa el orden). Pulsa "Empezar" y repite.'; return; }
+      const worst = Math.max(m.lr, m.tb), lvl = centeringLevel(worst);
+      $('inStep').textContent = 'Medido.';
+      $('inRes').innerHTML = `Izquierda/derecha: <b>${m.lr}/${100 - m.lr}</b> · Arriba/abajo: <b>${m.tb}/${100 - m.tb}</b><br>Peor lado: ${worst}/${100 - worst} → centrado «${CHECK[4][2][lvl]}».<br><button class="primary" id="inUse" type="button" style="margin-top:8px">Usar en la evaluación</button>`;
+      $('inUse').onclick = () => onCentering(lvl);
+    };
+  };
+  for (const id of ['inCam', 'inGal']) $(id).onchange = e => { const f = e.target.files[0]; if (f) load(f); e.target.value = ''; };
 }
 
 // ---------- Inicio ----------

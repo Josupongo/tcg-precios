@@ -2,7 +2,8 @@
 
 La búsqueda de **Productos sellados** lee el archivo `data/sealed.json`. Se genera con `tools/build-sealed.py`
 a partir de los datos públicos de TCGplayer (copiados en tcgcsv.com), en **USD**, y se convierte a euros con el cambio del día
-(frankfurter.dev, tipos del BCE). Está en inglés: la app traduce términos como ETB, UPC, bundle, display o el nombre de la colección en español.
+(frankfurter.dev, tipos del BCE). Incluye el catálogo **inglés** y el **japonés** de TCGplayer (los nombres están en inglés). No hay catálogo en español, francés, alemán, etc.: para esos idiomas la app enseña el precio inglés como referencia y tú pones el valor real. La app traduce términos como ETB, UPC, bundle, display o el nombre de la colección en español.
+Cada producto sale una sola vez, con sus **ediciones** dentro (Normal, Pokémon Center, Sam's Club, Dollar General…). Se omiten las cartas sueltas, las "Code Card" y las cajas de cartón ("Case").
 
 ## Límites que debes conocer
 - Es el precio de **TCGplayer (EE. UU.)** y del producto **en inglés**. En Europa, o en producto en español, el precio real en Cardmarket puede ser distinto.

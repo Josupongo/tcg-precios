@@ -108,7 +108,7 @@ h2{font-size:18px;margin:0 0 4px}h3{font-size:14px;color:var(--mut);margin:14px 
 .backup{margin-top:24px;border-top:1px solid var(--bd);padding-top:10px;color:var(--mut)}.backup summary{cursor:pointer;font-size:14px;padding:6px 0}
 
 .seg{display:flex;gap:6px;margin-bottom:10px}.seg button{flex:1;padding:8px;border-radius:10px;border:1px solid var(--bd);background:transparent;color:var(--fg);font-size:14px}.seg button.on{background:var(--acc);color:#111;border-color:var(--acc);font-weight:600}
-#searchForm.prodMode #lang,#searchForm.prodMode #setSel,#searchForm.prodMode #scanBtn{display:none}
+#searchForm.prodMode #setSel,#searchForm.prodMode #scanBtn{display:none}
 .tab{font-size:14px;padding:9px 4px}
 .addw{position:absolute;top:10px;left:10px;width:34px;height:34px;border-radius:50%;border:0;background:#000a;color:#ff7aa8;font-size:20px;line-height:1;box-shadow:0 2px 8px rgba(0,0,0,.5)}
 .addv.wv{background:#fff2;color:#ff7aa8}
@@ -119,3 +119,15 @@ h2{font-size:18px;margin:0 0 4px}h3{font-size:14px;color:var(--mut);margin:14px 
 .gradeGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0}.gradeGrid label{font-size:12px;color:var(--mut)}.gradeGrid input{width:100%;padding:8px 4px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--fg);font-size:16px;margin-top:2px}
 .gradedBox .cmlink{display:inline-block;margin:6px 12px 0 0}
 .prodCard .nm{min-height:2.6em}
+
+.buy4{grid-template-columns:repeat(2,1fr)!important}.buy4 a{display:block;text-align:center;text-decoration:none;padding:10px 4px;border:1px solid var(--bd);border-radius:10px;color:var(--acc);font-size:14px}
+.buyBox{margin-top:12px}
+
+.liveScan{position:fixed;inset:0;z-index:70;background:#000;overflow:hidden}.liveScan video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.liveScan .guide{position:absolute;border:3px solid var(--acc);border-radius:14px;box-shadow:0 0 0 9999px rgba(0,0,0,.55)}
+.liveBar{position:absolute;left:0;right:0;bottom:0;padding:12px 14px calc(env(safe-area-inset-bottom) + 14px);background:linear-gradient(transparent,rgba(0,0,0,.85));text-align:center}
+.liveBar p{margin:0 0 10px;color:#fff;font-size:14px}.liveBtns{display:flex;gap:10px;justify-content:center}.liveBtns button{padding:11px 18px;border-radius:12px;border:0;background:var(--acc);color:#111;font-weight:700;font-size:15px}.liveBtns button#liveClose{background:#fff3;color:#fff}
+.lupa{overflow:auto;max-height:55vh;border:1px solid var(--bd);border-radius:10px;margin:10px 0;background:#000;-webkit-overflow-scrolling:touch}
+.lupaIn{position:relative;width:100%}.lupaIn img{display:block;width:100%;height:auto}
+.tapDot{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:#ff2d55;border:2px solid #fff;pointer-events:none}
+.lupaCtl{margin-top:10px}.lupaCtl input[type=range]{width:100%}
