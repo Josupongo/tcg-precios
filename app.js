@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v32';
+const APP_VERSION = 'v33';
 // Datos: API pública TCGdex (https://tcgdex.dev). Precios de Cardmarket en EUR.
 const API = 'https://api.tcgdex.net/v2';
 const PAGE_SIZE = 24;
@@ -1389,15 +1389,40 @@ function pctBox(p, it) {   // p = precios de mercado; it = carta de tu colecció
   if (p?.sugg != null) opts.push(['sugg', `Media de ventas · todos los idiomas (${eur(p.sugg)})`, p.sugg]);
   if (p?.trend != null) opts.push(['trend', `Tendencia (${eur(p.trend)})`, p.trend]);
   if (it?.manual != null && !opts.length) opts.push(['manual', `Mi valor (${eur(it.manual)})`, it.manual]);
-  opts.unshift(['other', `Precio de Cardmarket en mi idioma${it?.ref != null ? ` (${eur(it.ref)})` : ': escribirlo'}`, it?.ref ?? '']);
+  opts.unshift(['other', `Precio de Cardmarket en mi idioma${it?.ref != null ? ` (${eur(it.ref)})` : ' (escríbelo)'}`, it?.ref ?? '']);
   const sel = it?.pctSel && opts.some(o => o[0] === it.pctSel) ? it.pctSel : (it?.ref != null ? 'other' : (opts[1]?.[0] || 'other'));
   return `<div class="sugbox pctBox"><div class="stats"><b>Cuánto pagar o pedir</b> · porcentajes sobre un precio de referencia</div>
     <div class="form"><label>Precio de referencia<select class="pctBase">${opts.map(o => `<option value="${o[0]}" data-v="${o[2]}" ${o[0] === sel ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select></label>
-      <label class="pctOtherL" ${sel === 'other' ? '' : 'hidden'}>Precio de Cardmarket (€)${it ? ' · se guarda en tu carta' : ''}<input class="pctOther" type="text" inputmode="decimal" placeholder="ej. 100" value="${it?.ref != null ? numStr(it.ref) : ''}"></label></div>
+      <label class="pctOtherL" ${sel === 'other' ? '' : 'hidden'}>Precio de Cardmarket en tu idioma (€)${it ? ' · se guarda en tu carta' : ''}<input class="pctOther" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" placeholder="ej. 100" value="${it?.ref != null ? numStr(it.ref) : ''}"></label></div>
     <table class="ptable pctTable"></table>
     ${it?.refDate ? `<p class="stats">Precio de Cardmarket apuntado el ${new Date(it.refDate).toLocaleDateString('es-ES')}.</p>` : ''}
     <p class="stats">Los porcentajes se pueden cambiar en Colección &gt; Copia de seguridad y ajustes. Son una ayuda para negociar, no un precio oficial.</p></div>`;
 }
+// Al pulsar "Ver precio real en Cardmarket" se deja listo el campo del precio, para escribirlo nada más volver.
+let cmPending = false;
+function readyCmField(focusNow) {
+  const box = document.querySelector('#sheetContent .pctBox');
+  if (!box) return;
+  const sel = box.querySelector('.pctBase'), inp = box.querySelector('.pctOther');
+  if (sel.value !== 'other') { sel.value = 'other'; sel.onchange(); }
+  box.classList.add('cmReady');
+  if (focusNow) { inp.focus({ preventScroll: true }); inp.select(); }   // con el toque del usuario: iPhone deja el teclado listo al volver
+}
+document.addEventListener('click', e => {
+  if (!e.target.closest?.('#sheetContent .cmHero')) return;
+  cmPending = true;
+  readyCmField(true);
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !cmPending || $('sheet').hidden) return;
+  cmPending = false;
+  const box = document.querySelector('#sheetContent .pctBox');
+  if (!box) return;
+  readyCmField(false);
+  box.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  const inp = box.querySelector('.pctOther');
+  setTimeout(() => { inp.focus({ preventScroll: true }); inp.select(); }, 350);
+});
 let saveTimer = null;
 const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => { save(); renderTotals(); }, 600); };
 function bindPctBox(it, root = document) {
@@ -1412,6 +1437,8 @@ function bindPctBox(it, root = document) {
       : [100, ...pcts.filter(x => x !== 100)].map(x => `<tr class="${x === 100 ? 'main' : ''}"><td>${x} %${x === 100 ? ' (referencia)' : ''}</td><td>${eur(Math.round(base * x) / 100)}</td></tr>`).join('');
   };
   sel.onchange = () => { if (it) { it.pctSel = sel.value; saveSoon(); } draw(); };
+  other.onkeydown = e => { if (e.key === 'Enter') { other.blur(); box.classList.remove('cmReady'); } };
+  other.onblur = () => box.classList.remove('cmReady');
   other.oninput = () => {
     if (it) { it.ref = parseNum(other.value); it.refDate = it.ref != null ? Date.now() : null; it.pctSel = 'other'; saveSoon(); }
     draw();

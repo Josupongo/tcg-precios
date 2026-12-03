@@ -144,3 +144,6 @@ h2{font-size:18px;margin:0 0 4px}h3{font-size:14px;color:var(--mut);margin:14px 
 .cmIcon{flex:none;width:42px;height:42px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:#fff;color:#0b3d91;font-weight:800;font-size:22px}
 .cmTxt{flex:1;display:flex;flex-direction:column;line-height:1.25}.cmTxt b{font-size:16px}.cmTxt small{font-size:12px;opacity:.85;margin-top:2px}
 .cmGo{flex:none;font-size:22px;opacity:.9}
+
+.pctBox.cmReady{border-color:#1e88e5;box-shadow:0 0 0 3px rgba(30,136,229,.35)}
+.pctBox.cmReady .pctOther{border-color:#1e88e5;font-size:22px;font-weight:700;padding:12px}
