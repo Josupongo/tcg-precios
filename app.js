@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v30';
+const APP_VERSION = 'v31';
 // Datos: API pública TCGdex (https://tcgdex.dev). Precios de Cardmarket en EUR.
 const API = 'https://api.tcgdex.net/v2';
 const PAGE_SIZE = 24;
@@ -516,19 +516,25 @@ function openTotalChart() {
   openSheet(`<h2>Evolución de mi colección</h2>${lineChart(totalHist.map(p => [dayLabel(p[0]), p[1]]))}
     <p class="msg">Un punto por día en que abres la app.</p>`);
 }
-function purchaseHtml(c) {
+function purchaseHtml(c) {   // precio de compra (lo que pagaste)
   const u = unitCost(c), pl = profitOf(c, cur(c)), noMkt = c.sugg == null && c.price == null;
-  return `<div class="sugbox"><div class="stats">Mi compra · ${c.qty} ud.</div>
-    <div class="form"><label>Precio medio pagado por carta (€)<input id="ecCost" type="text" inputmode="decimal" value="${u != null ? numStr(u) : ''}" placeholder="vacío = salió de un sobre (0 €)"></label></div>
+  return `<div class="sugbox"><div class="stats"><b>Precio de compra</b> · ${c.qty} ud.</div>
+    <div class="form"><label>Lo que pagaste por carta (€)<input id="ecCost" type="text" inputmode="decimal" value="${u != null ? numStr(u) : ''}" placeholder="vacío = salió de un sobre (0 €)"></label></div>
     ${noMkt ? `<div class="form"><label>Valor actual por carta (€) · sin precio automático<input id="ecManual" type="text" inputmode="decimal" value="${c.manual != null ? numStr(c.manual) : ''}" placeholder="ej. 5"></label></div>` : ''}
     ${pl != null ? `<div class="stats">Beneficio / pérdida actual: ${plHtml(pl)}</div>` : ''}
-    ${(c.buys || []).length ? `<div class="stats">Registro de compras:<br>${c.buys.map(b => `${esc(b.date)} · ${esc(b.qty)} ud · ${b.cost != null ? eur(b.cost) : 'sin precio'}`).join('<br>')}</div>` : ''}
-    <button class="primary" id="ecSave">Guardar</button>
+    <button class="primary" id="ecSave">Guardar</button></div>`;
+}
+function sellHtml() {
+  return `<div class="sugbox"><div class="stats"><b>Vender la carta</b> · prepara el anuncio (título, descripción y precio)</div>
+    <div class="copyrow"><button class="ghost" data-sell="wallapop" type="button">Wallapop</button><button class="ghost" data-sell="vinted" type="button">Vinted</button><button class="ghost" data-sell="ebay" type="button">eBay</button></div></div>`;
+}
+function moreHtml(c) {   // el resto, plegado al final
+  return `<details class="backup"><summary>Más opciones (estado, mi foto, compras, quitar)</summary>
+    <button class="ghost" id="ecCond">🔎 Estado: ${c.cond ? esc(COND_LABEL[c.cond]) : 'sin evaluar'} · evaluar</button>
     <div class="form"><label>Mi foto de esta carta<input id="ecPhoto" type="file" accept="image/*"></label></div>
     ${c.photo ? `<img class="prodPrev" src="${esc(c.photo)}" alt=""><button class="ghost" id="ecPhotoDel">Quitar mi foto</button>` : ''}
-    <button class="ghost" id="ecCond">🔎 Estado: ${c.cond ? esc(COND_LABEL[c.cond]) : 'sin evaluar'} · evaluar</button>
-    <button class="ghost" id="ecSell">Vender en Wallapop</button>
-    <button class="danger" id="ecDel" style="margin-top:8px">Quitar de mi colección</button></div>`;
+    ${(c.buys || []).length ? `<div class="stats" style="margin-top:8px">Registro de compras:<br>${c.buys.map(b => `${esc(b.date)} · ${esc(b.qty)} ud · ${b.cost != null ? eur(b.cost) : 'sin precio'}`).join('<br>')}</div>` : ''}
+    <button class="danger" id="ecDel" style="margin-top:8px">Quitar de mi colección</button></details>`;
 }
 async function openCardChart(c) {
   const head0 = `<h2>${esc(c.name)}</h2><p class="stats">${esc(c.set)} · ${LANGS[c.lang]} · ${esc(c.variant)}</p>`;
@@ -540,16 +546,19 @@ async function openCardChart(c) {
   const head = `${bigSrc ? `<img class="sheetImg" src="${esc(bigSrc)}" alt="" ${fb ? `onerror="this.onerror=null;this.src='${esc(fb)}'"` : ''}>` : ''}${head0}`;
   const vs = card ? cardVariants(card) : [];
   const owned = v => coll.find(x => x.key === `${c.lang}:${c.id}:${v.variantId}`)?.qty || 0;
-  const link = card && priceOf(card, c.variantId)?.idProduct
-    ? `<a class="cmlink" href="${esc(cmFilteredUrl(priceOf(card, c.variantId).idProduct, c.lang, c.cond))}" target="_blank" rel="noopener">Ver en Cardmarket (${esc(LANG_NAME[c.lang] || c.lang)}) ↗</a>` : '';
-  $('sheetContent').innerHTML = `${head}${link}
+  const p = card ? priceOf(card, c.variantId) : { low: c.low, sugg: c.sugg, trend: c.trend };
+  const cmBtn = p?.idProduct ? `<a class="ghost cmBtn" target="_blank" rel="noopener" href="${esc(cmFilteredUrl(p.idProduct, c.lang, c.cond))}">Abrir en Cardmarket (${esc(LANG_NAME[c.lang] || c.lang)}, ${esc(c.cond || 'NM')}+) ↗</a>` : '';
+  const q = `${c.name} ${String(c.id).split('-').pop()} pokemon`;
+  $('sheetContent').innerHTML = `${head}
     ${purchaseHtml(c)}
-    ${refHtml(c, card ? priceOf(card, c.variantId) : null)}
-    ${pctBox(card ? priceOf(card, c.variantId) : { low: c.low, sugg: c.sugg, trend: c.trend }, c)}
+    ${cmBtn}
+    ${pctBox(p, c)}
     ${gradedBox(c.lang, c.id, c.name, c.set, String(c.id).split('-').pop())}
-    ${buyLinks(`${c.name} ${String(c.id).split('-').pop()} pokemon`)}
+    ${buyLinks(q, 'Buscar la carta')}
+    ${sellHtml()}
     ${vs.length > 1 ? `<h3>Variantes de esta carta</h3><div class="vlist">${vs.map(v => `<div class="vopt"><span>${esc(variantLabel(v) || 'normal')}${owned(v) ? ` <small class="stats">(tienes ×${owned(v)})</small>` : ''}</span>
-      <span><b>${priceTxt(card, v.variantId)}</b> <button type="button" class="addv" data-v="${esc(v.variantId)}">+</button></span></div>`).join('')}</div>` : ''}`;
+      <span><b>${priceTxt(card, v.variantId)}</b> <button type="button" class="addv" data-v="${esc(v.variantId)}">+</button></span></div>`).join('')}</div>` : ''}
+    ${moreHtml(c)}`;
   document.querySelectorAll('.addv').forEach(b => b.onclick = () => {
     addCardToColl(card, c.lang, b.dataset.v);
     toast(`Añadida: ${card.name}`);
@@ -557,13 +566,6 @@ async function openCardChart(c) {
   });
   bindGraded(c.lang, c.id);
   bindPctBox();
-  $('ecRefSave').onclick = () => { setRef(c, parseNum($('ecRef').value)); toast(c.ref != null ? `Precio Cardmarket guardado: ${eur(c.ref)}` : 'Precio Cardmarket borrado'); openCardChart(c); };
-  $('ecRefPaste').onclick = async () => {
-    const v = await readClipboardPrice();
-    if (v === undefined) { $('ecRef').focus(); toast('No puedo leer lo copiado: mantén pulsado el campo y elige Pegar'); return; }
-    if (v == null) { toast('Lo copiado no parece un precio'); return; }
-    setRef(c, v); toast(`Precio Cardmarket: ${eur(v)}`); openCardChart(c);
-  };
   const si = document.querySelector('.sheetImg');
   if (si) si.onclick = () => openLightbox(si.currentSrc || si.src);
   $('ecSave').onclick = () => {
@@ -579,7 +581,7 @@ async function openCardChart(c) {
   };
   if ($('ecPhotoDel')) $('ecPhotoDel').onclick = () => { c.photo = null; save(); renderColl(); openCardChart(c); };
   $('ecCond').onclick = () => openCondition(c);
-  $('ecSell').onclick = () => openSell(c, 'card');
+  document.querySelectorAll('[data-sell]').forEach(b => b.onclick = () => openSell(c, 'card', b.dataset.sell));
   $('ecDel').onclick = () => {
     if (confirm('¿Quitar esta carta de tu colección?')) { coll = coll.filter(x => x !== c); save(); renderColl(); $('sheet').hidden = true; }
   };
@@ -608,7 +610,13 @@ async function copyText(text, btn) {
   btn.textContent = '✓ Copiado';
   setTimeout(() => { btn.textContent = old; }, 1500);
 }
-function openSell(it, kind) {
+const SELL_SITES = {
+  wallapop: ['Wallapop', 'https://es.wallapop.com/app/catalog/upload'],
+  vinted: ['Vinted', 'https://www.vinted.es/items/new'],
+  ebay: ['eBay', 'https://www.ebay.es/sl/prelist/suggest']
+};
+function openSell(it, kind, site = 'wallapop') {
+  const [siteName, siteUrl] = SELL_SITES[site] || SELL_SITES.wallapop;
   const isCard = kind === 'card';
   const base = isCard ? (it.ref ?? it.sugg ?? it.price ?? it.manual) : it.value;
   const conds = isCard ? COND_CARD : COND_PROD;
@@ -624,8 +632,8 @@ function openSell(it, kind) {
     : [`Producto Pokémon TCG: ${it.name}`, `Tipo: ${it.type}`, it.lang && it.lang !== 'otro' ? `Idioma: ${LANG_NAME[it.lang]}` : null, `Estado: ${st.cond}`,
         it.qty > 1 ? `Unidades disponibles: ${it.qty}` : null, it.note || null, 'Precio negociable.', 'Envío bien protegido.']
   ).filter(Boolean).join('\n');
-  openSheet(`<h2>Vender en Wallapop</h2>
-    <p class="stats">Wallapop no deja publicar desde otra app. Aquí tienes el anuncio preparado: copias cada campo, subes tus fotos reales y publicas.</p>
+  openSheet(`<h2>Vender en ${siteName}</h2>
+    <p class="stats">${siteName} no deja publicar desde otra app. Aquí tienes el anuncio preparado: copias cada campo, subes tus fotos reales y publicas.</p>
     <div class="form">
       <label>Estado<select id="wCond">${conds.map(c => `<option>${esc(c)}</option>`).join('')}</select></label>
       <label>Margen de negociación sobre el ${isCard ? 'precio sugerido' : 'valor que pusiste'}<select id="wMargin">${WALLA_MARGINS.map(m => `<option value="${m}" ${m === st.margin ? 'selected' : ''}>+${m}%</option>`).join('')}</select></label>
@@ -635,8 +643,8 @@ function openSell(it, kind) {
       <label>Descripción<textarea id="wDesc" rows="9"></textarea></label>
     </div>
     <div class="copyrow"><button class="ghost" id="wCopyT">Copiar título</button><button class="ghost" id="wCopyD">Copiar descripción</button><button class="ghost" id="wCopyP">Copiar precio</button></div>
-    <button class="primary" id="wOpen">Copiar título y abrir Wallapop ↗</button>
-    <p class="msg">Al abrir Wallapop, pega el título y rellena el resto. Vuelve aquí para copiar la descripción y el precio. Sube fotos reales de tu carta, no las de internet. Cambiar el estado vuelve a generar el título y la descripción. El enlace de Wallapop puede abrirse en el navegador en vez de en su app.</p>`);
+    <button class="primary" id="wOpen">Copiar título y abrir ${siteName} ↗</button>
+    <p class="msg">Al abrir ${siteName}, pega el título y rellena el resto. Vuelve aquí para copiar la descripción y el precio. Sube fotos reales de tu carta, no las de internet. Cambiar el estado vuelve a generar el título y la descripción. El enlace puede abrirse en el navegador en vez de en su app.</p>`);
   const fill = (what) => {
     const pr = calcPrice();
     $('wBase').textContent = base != null ? `Base: ${eur(base)} + ${st.margin}% = ${eur(pr)}` : 'Sin precio base: escribe tú el precio.';
@@ -653,8 +661,8 @@ function openSell(it, kind) {
   $('wCopyP').onclick = e => copyText($('wPrice').value, e.target);
   $('wOpen').onclick = () => {
     copyNow($('wTitle').value);
-    $('wOpen').textContent = '✓ Título copiado. Abriendo Wallapop…';
-    window.open('https://es.wallapop.com/app/catalog/upload', '_blank', 'noopener');
+    $('wOpen').textContent = `✓ Título copiado. Abriendo ${siteName}…`;
+    window.open(siteUrl, '_blank', 'noopener');
   };
 }
 
@@ -871,7 +879,6 @@ async function refreshPrices() {
   refreshing = false;
 }
 $('refreshBtn').onclick = refreshPrices;
-$('refQueueBtn').onclick = openRefQueue;
 $('valMode').value = valMode;
 $('valMode').onchange = () => { valMode = $('valMode').value; localStorage.setItem('tcg-valmode', valMode); renderColl(); };
 $('chartBtn').onclick = openTotalChart;
@@ -1379,7 +1386,7 @@ function pctBox(p, it) {   // p = precios de mercado; it = carta de tu colecció
   if (p?.trend != null) opts.push(['trend', `Tendencia (${eur(p.trend)})`, p.trend]);
   if (!opts.length && it?.manual != null) opts.push(['manual', `Mi valor (${eur(it.manual)})`, it.manual]);
   return `<div class="sugbox pctBox"><div class="stats"><b>Cuánto pagar o pedir</b> · porcentajes sobre un precio de referencia</div>
-    <div class="form"><label>Precio de referencia<select class="pctBase">${opts.map(o => `<option value="${o[2]}">${esc(o[1])}</option>`).join('')}<option value="">Otro (escribir)</option></select></label>
+    <div class="form"><label>Precio de referencia<select class="pctBase">${opts.map(o => `<option value="${o[2]}">${esc(o[1])}</option>`).join('')}<option value="">Otro: escribir el precio de Cardmarket</option></select></label>
       <label class="pctOtherL" ${opts.length ? 'hidden' : ''}>Precio (€)<input class="pctOther" type="text" inputmode="decimal" placeholder="ej. 100"></label></div>
     <table class="ptable pctTable"></table>
     <p class="stats">Los porcentajes se pueden cambiar en Colección &gt; Copia de seguridad y ajustes. Son una ayuda para negociar, no un precio oficial.</p></div>`;
@@ -1406,52 +1413,6 @@ function cmFilteredUrl(idProduct, lang, cond) {
   return `https://www.cardmarket.com/es/Pokemon/Products?${q}`;
 }
 const parseEuro = t => { const m = String(t || '').replace(/\s/g, '').match(/(\d{1,3}(?:\.\d{3})+|\d+)(?:[.,](\d{1,2}))?/); return m ? parseFloat(m[1].replace(/\./g, '') + (m[2] ? '.' + m[2] : '')) : null; };
-async function readClipboardPrice() {
-  try { const t = await navigator.clipboard.readText(); return parseEuro(t); } catch { return undefined; }   // undefined = sin permiso
-}
-function setRef(c, v) { c.ref = v; c.refDate = v != null ? Date.now() : null; save(); renderColl(); }
-function refHtml(c, p) {
-  const idp = p?.idProduct;
-  return `<div class="sugbox"><div class="stats"><b>Precio actual en Cardmarket</b> · en ${esc(LANG_NAME[c.lang] || c.lang)}, ${esc(c.cond || 'NM')} o mejor</div>
-    <p class="stats">El "Desde" que llega solo${p?.low != null ? ` (${eur(p.low)})` : ''} mezcla todos los idiomas y estados. Para el precio real en tu idioma: abre Cardmarket, pulsa el botón <b>Precio Cardmarket</b> de Safari y vuelve aquí a pegarlo. <a href="marcador.html" target="_blank" rel="noopener">Instalar el botón</a>.</p>
-    ${idp ? `<a class="ghost cmBtn" target="_blank" rel="noopener" href="${esc(cmFilteredUrl(idp, c.lang, c.cond))}">1 · Abrir en Cardmarket (${esc(LANG_NAME[c.lang] || c.lang)}, ${esc(c.cond || 'NM')}+) ↗</a>` : '<p class="stats">No tengo el enlace de Cardmarket de esta variante: búscala allí a mano.</p>'}
-    <button class="primary" id="ecRefPaste" type="button">2 · 📋 Pegar precio copiado</button>
-    <div class="form"><label>Oferta más barata (€) · también puedes escribirla<input id="ecRef" type="text" inputmode="decimal" value="${c.ref != null ? numStr(c.ref) : ''}" placeholder="ej. 100"></label></div>
-    ${c.refDate ? `<p class="stats">Actualizado el ${new Date(c.refDate).toLocaleDateString('es-ES')}.</p>` : ''}
-    <button class="ghost" id="ecRefSave" type="button">Guardar</button></div>`;
-}
-
-// ---------- Revisar precios de Cardmarket de varias cartas seguidas ----------
-async function openRefQueue() {
-  const list = [...coll].sort((a, b) => (a.refDate || 0) - (b.refDate || 0) || (cur(b) ?? 0) - (cur(a) ?? 0));   // primero las nunca revisadas o más antiguas
-  if (!list.length) { toast('No tienes cartas en tu colección'); return; }
-  let i = 0;
-  const draw = async () => {
-    const c = list[i];
-    let p = null; try { p = priceOf(await getCard(c.lang, c.id), c.variantId); } catch {}
-    const idp = p?.idProduct;
-    openSheet(`<h2>Revisar precios Cardmarket</h2><p class="stats">Carta ${i + 1} de ${list.length}</p>
-      <div class="detail">${c.photo || c.image ? `<img class="sheetImgSm" src="${esc(c.photo || c.image)}" alt="">` : ''}
-        <div><b>${esc(c.name)}</b><div class="stats">${esc(c.set)} · ${esc(LANG_NAME[c.lang] || c.lang)} · ${esc(c.variant)}</div>
-        <div class="stats">Ahora: ${c.ref != null ? `<b>${eur(c.ref)}</b> (${new Date(c.refDate).toLocaleDateString('es-ES')})` : 'sin revisar'}</div></div></div>
-      ${idp ? `<a class="ghost cmBtn" target="_blank" rel="noopener" href="${esc(cmFilteredUrl(idp, c.lang, c.cond))}">1 · Abrir en Cardmarket ↗</a>` : '<p class="stats">Sin enlace de Cardmarket para esta variante.</p>'}
-      <p class="stats">En Safari pulsa el botón <b>Precio Cardmarket</b> y vuelve aquí.</p>
-      <button class="primary" id="rqPaste" type="button">2 · 📋 Pegar y pasar a la siguiente</button>
-      <div class="copyrow" style="grid-template-columns:1fr 1fr"><button class="ghost" id="rqPrev" type="button" ${i === 0 ? 'disabled' : ''}>← Anterior</button><button class="ghost" id="rqNext" type="button">Saltar →</button></div>
-      <p class="msg" id="rqMsg"></p><p class="msg"><a href="marcador.html" target="_blank" rel="noopener">¿Cómo instalo el botón de Safari?</a></p>`);
-    const next = () => { if (i < list.length - 1) { i++; draw(); } else { $('sheet').hidden = true; toast('Revisión terminada'); } };
-    $('rqPaste').onclick = async () => {
-      const v = await readClipboardPrice();
-      if (v === undefined) { $('rqMsg').textContent = 'El navegador no me deja leer lo copiado. Usa "Saltar" y pégalo en la ficha de la carta.'; return; }
-      if (v == null) { $('rqMsg').textContent = 'Lo copiado no parece un precio. Pulsa el botón Precio Cardmarket en la página de la carta.'; return; }
-      setRef(c, v); toast(`${c.name}: ${eur(v)}`); next();
-    };
-    $('rqNext').onclick = next;
-    $('rqPrev').onclick = () => { if (i > 0) { i--; draw(); } };
-  };
-  draw();
-}
-
 // ---------- ¿Está a la venta? Enlaces a las búsquedas ya hechas ----------
 const BUY_SITES = [
   ['Wallapop', q => `https://es.wallapop.com/app/search?keywords=${q}`],
@@ -1459,9 +1420,9 @@ const BUY_SITES = [
   ['eBay', q => `https://www.ebay.es/sch/i.html?_nkw=${q}&LH_BIN=1&_sop=15`],
   ['Cardmarket', q => `https://www.cardmarket.com/es/Pokemon/Products/Search?searchString=${q}`]
 ];
-function buyLinks(query) {
+function buyLinks(query, title = '¿Está a la venta?') {
   const q = encodeURIComponent(query.trim());
-  return `<div class="sugbox buyBox"><div class="stats"><b>¿Está a la venta?</b> · abre la búsqueda ya hecha. Puedes cambiar el texto:</div>
+  return `<div class="sugbox buyBox"><div class="stats"><b>${title}</b> · abre la búsqueda ya hecha. Puedes cambiar el texto:</div>
     <input class="buyQ" type="text" value="${esc(query.trim())}" style="width:100%;margin:6px 0;padding:8px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--fg);font-size:16px">
     <div class="copyrow buy4">${BUY_SITES.map(([n, f]) => `<a class="ghost" data-site="${n}" target="_blank" rel="noopener" href="${f(q)}">${n}</a>`).join('')}</div>
     <p class="stats">Esas webs no permiten traer sus anuncios dentro de la app, así que te lleva a sus resultados (los más baratos primero en Vinted y eBay).</p></div>`;
