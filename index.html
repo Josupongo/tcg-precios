@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="TCG Precios">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="stylesheet" href="style.css?v=27">
+<link rel="stylesheet" href="style.css?v=30">
 <title>TCG Precios</title>
 </head>
 <body>
@@ -57,11 +57,12 @@
   <section id="viewColl" hidden>
     <div class="toolbar">
       <button id="refreshBtn">Actualizar precios</button>
+      <button id="refQueueBtn">Revisar precios Cardmarket</button>
       <button id="chartBtn">Gráfico</button>
       <button id="accBtn">☁ Cuenta</button>
     </div>
     <label class="valRow">Valorar con:
-      <select id="valMode"><option value="sugg">Precio sugerido (ventas recientes)</option><option value="trend">Tendencia Cardmarket</option></select>
+      <select id="valMode"><option value="sugg">Precio sugerido (ventas recientes)</option><option value="low">"Desde" de Cardmarket (todos los idiomas)</option><option value="ref">Mi precio Cardmarket (el que apunto yo; si no, sugerido)</option><option value="trend">Tendencia Cardmarket</option></select>
     </label>
     <p id="syncStatus" class="msg"></p>
     <p id="refreshMsg" class="msg"></p>
@@ -71,8 +72,10 @@
     <div class="secHead"><h3 class="sec">Productos (ETB, blisters…)</h3><button id="addProdBtn" type="button">+ Producto</button></div>
     <div id="prodList"></div>
     <details class="backup">
-      <summary>Copia de seguridad</summary>
+      <summary>Copia de seguridad y ajustes</summary>
       <p class="stats">Guarda tu colección en un archivo, o recupérala desde uno. Con una cuenta iniciada ya se guarda sola en la nube; esto es un extra (y la única copia si usas la app sin cuenta).</p>
+      <div class="form"><label>Porcentajes para comprar o vender (separados por comas)<input id="pctList" type="text" inputmode="decimal"></label></div>
+      <button class="ghost" id="pctSave" type="button">Guardar porcentajes</button><p class="msg" id="pctMsg"></p>
       <div class="toolbar">
         <button id="exportBtn" type="button">Exportar</button>
         <label class="fileBtn">Importar<input id="importFile" type="file" accept="application/json" hidden></label>
@@ -89,10 +92,10 @@
 </div>
 
 <footer class="foot">
-  <span>Versión <b id="appVersion"></b> · <a href="privacidad.html">Privacidad</a> · <a href="terminos.html">Términos</a></span>
+  <span>Versión <b id="appVersion"></b> · <a href="marcador.html">Botón Cardmarket</a> · <a href="privacidad.html">Privacidad</a> · <a href="terminos.html">Términos</a></span>
   <button id="updateAppBtn" type="button">Buscar actualización de la app</button>
 </footer>
-<script src="config.js?v=27"></script>
-<script src="app.js?v=27"></script>
+<script src="config.js?v=30"></script>
+<script src="app.js?v=30"></script>
 </body>
 </html>

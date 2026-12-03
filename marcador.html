@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Botón de Cardmarket · TCG Precios</title>
+<style>body{margin:0;background:#10141d;color:#eef1f7;font:16px/1.55 -apple-system,system-ui,sans-serif}main{max-width:720px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:22px}h2{font-size:17px;color:#ffcb05;margin-top:24px}a{color:#ffcb05}textarea{width:100%;height:120px;background:#1b2231;color:#eef1f7;border:1px solid #2a3347;border-radius:10px;padding:8px;font:12px monospace}
+button{padding:12px 16px;border-radius:10px;border:0;background:#ffcb05;color:#111;font-weight:700;font-size:16px;margin-top:8px}.note{background:#2b2410;border:1px solid #ffcb05;border-radius:10px;padding:10px;font-size:14px}li{margin:6px 0}</style></head>
+<body><main><p><a href="./">← Volver a la app</a></p>
+<h1>Botón "Precio Cardmarket" para Safari</h1>
+<p>Es un marcador especial. Cuando estás en la página de una carta en Cardmarket, lo pulsas y copia <b>la oferta más barata que ves en pantalla</b> (con el filtro de idioma y estado que tengas puesto). Luego, en la app, pulsas <b>Pegar precio copiado</b>.</p>
+<div class="note">Solo lee la página que tienes abierta, en tu navegador. No entra en tu cuenta ni manda nada a ningún sitio. Si Cardmarket cambia el diseño de su web puede dejar de funcionar: avísame y lo ajusto.</div>
+
+<h2>1. Copia el código del botón</h2>
+<textarea id="bm" readonly>javascript:(() =&gt; { const parse = s =&gt; { const m = String(s).match(/(\d{1,3}(?:[.\s]\d{3})*,\d{2})\s*€/); return m ? parseFloat(m[1].replace(/[.\s]/g, &#x27;&#x27;).replace(&#x27;,&#x27;, &#x27;.&#x27;)) : null; }; const rows = [...document.querySelectorAll(&#x27;.article-row, [id^=&quot;articleRow&quot;]&#x27;)]; let best = null, n = 0; for (const r of rows) { const cell = r.querySelector(&#x27;.price-container, .col-offer, .col-price&#x27;) || r; const v = parse(cell.innerText || cell.textContent); if (v != null) { n++; if (best == null || v &lt; best) best = v; } } const q = new URLSearchParams(location.search), L = { 1: &#x27;inglés&#x27;, 2: &#x27;francés&#x27;, 3: &#x27;alemán&#x27;, 4: &#x27;español&#x27;, 5: &#x27;italiano&#x27;, 7: &#x27;japonés&#x27;, 8: &#x27;portugués&#x27; }; const lang = L[q.get(&#x27;language&#x27;)] || &#x27;sin filtro de idioma&#x27;; if (best == null) { alert(&#x27;TCG Precios: no encuentro ofertas en esta página.\n\nAbre la página de una carta en Cardmarket (con el filtro de idioma) y vuelve a pulsar el marcador.&#x27;); return; } const txt = best.toFixed(2).replace(&#x27;.&#x27;, &#x27;,&#x27;); const done = ok =&gt; alert(`TCG Precios: oferta más barata ${txt} € (${lang}, ${n} ofertas en pantalla).${ok ? &#x27;\n\nCopiado. Vuelve a la app y pulsa &quot;Pegar precio copiado&quot;.&#x27; : &#x27;&#x27;}`); const legacy = () =&gt; { const t = document.createElement(&#x27;textarea&#x27;); t.value = txt; document.body.appendChild(t); t.select(); let ok = false; try { ok = document.execCommand(&#x27;copy&#x27;); } catch (e) {} t.remove(); if (ok) done(true); else prompt(&#x27;TCG Precios: copia este precio y pégalo en la app&#x27;, txt); }; if (navigator.clipboard &amp;&amp; navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(() =&gt; done(true), legacy); else legacy(); })();</textarea>
+<button id="cp" type="button">Copiar código</button> <span id="ok"></span>
+
+<h2>2. Crea el marcador en el iPhone (Safari)</h2>
+<ol>
+<li>Con esta página abierta en Safari, pulsa <b>Compartir</b> (cuadrado con flecha) y luego <b>Añadir marcador</b>. Ponle de nombre <b>Precio Cardmarket</b> y guarda.</li>
+<li>Abre los marcadores (icono del libro), pulsa <b>Editar</b> y toca el marcador <b>Precio Cardmarket</b>.</li>
+<li>Borra la dirección que tiene y <b>pega</b> el código que copiaste. Pulsa <b>OK</b> / Listo.</li>
+</ol>
+<p>En el ordenador (Chrome, Edge, Firefox): muestra la barra de marcadores, crea uno nuevo y pega el código como dirección (URL).</p>
+
+<h2>3. Úsalo</h2>
+<ol>
+<li>En la app, en la ficha de tu carta, pulsa <b>Abrir en Cardmarket</b>. Se abre la carta con el idioma de tu carta y estado NM o mejor (si el filtro no se aplica solo, pónlo tú en Cardmarket).</li>
+<li>En Safari, abre los marcadores y pulsa <b>Precio Cardmarket</b>. Verás un aviso con el precio y se copia.</li>
+<li>Vuelve a la app y pulsa <b>📋 Pegar precio copiado</b>.</li>
+</ol>
+<p>Para varias cartas seguidas: Colección &gt; <b>Revisar precios Cardmarket</b>, que te lleva de una carta a otra.</p>
+</main>
+<script>document.getElementById('cp').onclick=async()=>{const t=document.getElementById('bm');try{await navigator.clipboard.writeText(t.value)}catch(e){t.select();document.execCommand('copy')}document.getElementById('ok').textContent='Copiado ✓'};</script>
+</body></html>

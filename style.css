@@ -131,3 +131,9 @@ h2{font-size:18px;margin:0 0 4px}h3{font-size:14px;color:var(--mut);margin:14px 
 .lupaIn{position:relative;width:100%}.lupaIn img{display:block;width:100%;height:auto}
 .tapDot{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:#ff2d55;border:2px solid #fff;pointer-events:none}
 .lupaCtl{margin-top:10px}.lupaCtl input[type=range]{width:100%}
+
+.liveBtns{flex-wrap:wrap}.liveBtns button#liveBest{background:#fff;color:#111}
+
+.pctTable td{padding:6px 4px}
+
+.cmBtn{display:block;text-align:center;text-decoration:none;margin:8px 0;padding:11px;border:1px solid var(--acc);border-radius:10px;color:var(--acc)}
