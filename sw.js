@@ -1,4 +1,4 @@
-const CACHE = 'tcg-shell-v34';
+const CACHE = 'tcg-shell-v35';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'config.js', 'data/sealed.json', 'manifest.webmanifest', 'icon-180.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' }))))); self.skipWaiting(); });
 self.addEventListener('activate', e => {

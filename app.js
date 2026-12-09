@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v34';
+const APP_VERSION = 'v35';
 // Datos: API pública TCGdex (https://tcgdex.dev). Precios de Cardmarket en EUR.
 const API = 'https://api.tcgdex.net/v2';
 const PAGE_SIZE = 24;
@@ -165,6 +165,7 @@ $('q').addEventListener('input', () => {
   sugTimer = setTimeout(async () => {
     const tok = ++sugToken;
     try {
+      if (/\d/.test(q) && parseCode(q)) { hideSug(); return; }   // es un código: sin sugerencias de nombre
       const names = await fetchSuggestions(q);
       if (tok !== sugToken) return;
       const ul = $('sugList');
@@ -270,6 +271,77 @@ async function loadPrices(tiles, lang, token) {
   await Promise.all([worker(), worker(), worker(), worker()]);
 }
 
+// ---------- Buscar por el código impreso en la carta ----------
+// "119/132" (número/total de la colección), "MEP 093" (siglas de la colección + número) o "mep-093" (código completo).
+function parseCode(q) {
+  const t = q.trim();
+  let m;
+  if ((m = t.match(/^0*(\d{1,3})\s*[\/\\]\s*0*(\d{2,3})$/))) return { kind: 'numTotal', num: +m[1], total: +m[2] };
+  if (/^[A-Za-z0-9][A-Za-z0-9.]*(?:-[A-Za-z0-9.]+)+$/.test(t) && /\d/.test(t.split('-').pop())) return { kind: 'id', id: t };
+  if ((m = t.match(/^([A-Za-z][A-Za-z0-9.]{0,5})\s+0*(\d{1,3})(?:\s*[\/\\]\s*0*(\d{2,3}))?$/))) return { kind: 'codeNum', alts: [{ code: m[1], num: +m[2] }], total: m[3] ? +m[3] : null };
+  if ((m = t.match(/^([A-Za-z][A-Za-z0-9.]{0,5}?)(\d{1,3})(?:\s*[\/\\]\s*0*(\d{2,3}))?$/))) {   // pegado: mep093, sv3027… se prueban varios cortes
+    const all = m[1] + m[2], alts = [];
+    for (const n of [3, 2, 1]) { const num = all.slice(-n), code = all.slice(0, -n); if (code.length >= 1 && /^\d+$/.test(num) && /^[A-Za-z]/.test(code)) alts.push({ code, num: +num }); }
+    if (alts.length) return { kind: 'codeNum', alts, total: m[3] ? +m[3] : null };
+  }
+  if (/^0*\d{1,3}$/.test(t)) return { kind: 'num', num: parseInt(t, 10) };
+  return null;
+}
+async function ensureSets(l) { if (!setList[l]) setList[l] = (await api(`/${l}/sets`)).reverse(); return setList[l]; }
+// Busca la carta número `num` en cada colección indicada; si no está en tu idioma, la busca en inglés
+async function cardsInSets(ids, num, lang) {
+  const found = [], order = new Map(ids.map((id, i) => [id, i]));
+  await Promise.all(ids.slice(0, 12).map(async id => {
+    for (const l of lang === 'en' ? ['en'] : [lang, 'en']) {
+      const d = await api(`/${l}/sets/${encodeURIComponent(id)}`).catch(() => null);
+      const c = d?.cards?.find(x => parseInt(x.localId, 10) === num);
+      if (c) { found.push({ ...c, _lang: l, _enOnly: l !== lang, _set: d.name, _o: order.get(id) }); return; }
+      if (d && l === lang) { /* la colección existe en tu idioma pero esa carta no: prueba en inglés */ }
+    }
+  }));
+  return found.sort((a, b) => a._o - b._o);
+}
+async function findByCode(p, lang) {
+  if (p.kind === 'num') return null;
+  if (p.kind === 'id') {
+    for (const l of lang === 'en' ? ['en'] : [lang, 'en']) {
+      for (const id of [...new Set([p.id, p.id.toLowerCase(), p.id.toUpperCase()])]) {
+        const c = await api(`/${l}/cards/${encodeURIComponent(id)}`).catch(() => null);
+        if (c?.id) return { list: [{ id: c.id, localId: c.localId, name: c.name, image: c.image, _lang: l, _enOnly: l !== lang }], note: `Código ${c.id}${l !== lang ? ' (solo existe en inglés)' : ''}.` };
+      }
+    }
+    return { list: [], note: `No encuentro ninguna carta con el código ${p.id}.` };
+  }
+  let ids = [], via = '';
+  if (p.kind === 'numTotal') {
+    const all = [...(await ensureSets(lang)), ...(lang === 'en' ? [] : await ensureSets('en').catch(() => []))];
+    ids = [...new Set(all.filter(st => st.cardCount?.official === p.total).map(st => st.id))];
+    via = `${p.num}/${p.total}`;
+    if (!ids.length) return { list: [], note: `Ninguna colección tiene ${p.total} cartas numeradas: revisa el número de abajo a la izquierda de la carta.` };
+  } else {   // codeNum: siglas de la colección + número
+    let sets = [], hit = null;
+    for (const alt of p.alts) {
+      for (const l of lang === 'en' ? ['en'] : [lang, 'en']) {
+        for (const c of [...new Set([alt.code.toUpperCase(), alt.code, alt.code.toLowerCase()])]) {
+          sets = await api(`/${l}/sets?abbreviation.official=eq:${encodeURIComponent(c)}`).catch(() => []);
+          if (!sets.length) { const d = await api(`/${l}/sets/${encodeURIComponent(c)}`).catch(() => null); if (d?.id) sets = [d]; }   // o el código de la colección (SV2a, mep…)
+          if (sets.length) break;
+        }
+        if (sets.length) break;
+      }
+      if (sets.length) { hit = alt; break; }
+    }
+    if (!sets.length) return null;   // no son siglas de ninguna colección: que siga la búsqueda por nombre
+    p = { ...p, num: hit.num, code: hit.code };
+    if (p.total) { const f = sets.filter(st => st.cardCount?.official === p.total); if (f.length) sets = f; }
+    ids = sets.map(st => st.id);
+    via = `${p.code.toUpperCase()} ${String(p.num).padStart(3, '0')}`;
+  }
+  const list = await cardsInSets(ids, p.num, lang);
+  if (!list.length) return { list: [], note: `No encuentro la carta ${via}. Si es muy nueva, puede que la base de datos aún no la tenga.` };
+  return { list, note: `Código ${via}: ${list.map(c => `${c._set || ''}`).filter(Boolean).join(', ')}${list.some(c => c._enOnly) ? ' (las marcadas EN solo existen en inglés)' : ''}.` };
+}
+
 const hasJa = t => /[\u3040-\u30ff\u3400-\u9fff]/.test(t);
 let cardResults = [], cardShown = 0;
 // Búsqueda en japonés escribiendo en castellano/inglés: se averigua el número de Pokédex (p. ej. Pikachu = 25) y se buscan las cartas japonesas con ese número.
@@ -298,7 +370,9 @@ async function runSearch() {
   $('moreBtn').hidden = true;
   try {
     let list, note = '';
-    if (lang === 'ja' && !hasJa(q)) {
+    const pc = parseCode(q), byCode = pc ? await findByCode(pc, lang) : null;
+    if (byCode) { list = byCode.list; note = byCode.note; }
+    else if (lang === 'ja' && !hasJa(q)) {
       const r = await jaViaDex(q);
       list = r.list.map(c => ({ ...c, _lang: 'ja' })); note = r.note;
     } else {
@@ -314,8 +388,8 @@ async function runSearch() {
     }
     if (token !== searchToken) return;
     cardResults = list; cardShown = 0;
-    if (!list.length) { $('searchMsg').textContent = note || 'Sin resultados.'; return; }
-    $('searchMsg').textContent = `${list.length} resultados. ${note}`.trim();
+    if (!list.length) { $('searchMsg').textContent = note || (pc?.kind === 'num' ? 'Sin resultados. Para buscar por número escribe también la colección o el total: 093/132, MEP 093 o mep-093.' : pc?.kind === 'codeNum' ? 'Sin resultados. Si es un código, comprueba las siglas de la colección (ej. MEP 093) o usa el número y el total (093/132).' : 'Sin resultados.'); return; }
+    $('searchMsg').textContent = `${list.length} resultado${list.length > 1 ? 's' : ''}. ${note}`.trim();
     showMoreCards();
   } catch (err) {
     $('searchMsg').textContent = 'Error de red. Inténtalo de nuevo.';
@@ -337,11 +411,14 @@ async function openSet() {
     const set = await api(`/${lang}/sets/${encodeURIComponent(setId)}`);
     if (token !== searchToken) return;
     let pass = c => !q || norm(c.name).includes(norm(q));
+    const pq = q ? parseCode(q) : null;
+    if (pq && pq.kind !== 'id' && (pq.kind !== 'codeNum' || true) && pq.num != null) pass = c => parseInt(c.localId, 10) === pq.num;
+    else if (pq?.kind === 'id') pass = c => c.id.toLowerCase() === q.toLowerCase();
     if (lang === 'ja' && q && !hasJa(q)) { const ids = new Set((await jaViaDex(q)).list.map(c => c.id)); pass = c => ids.has(c.id); }
     setCards = (set.cards || []).filter(pass);
     setShown = 0;
     $('searchMsg').textContent = setCards.length
-      ? `${set.name}: ${setCards.length} cartas${q ? ` con "${q}"` : ''}.`
+      ? `${set.name}: ${setCards.length} carta${setCards.length > 1 ? 's' : ''}${q ? ` con "${q}"` : ''}.`
       : 'Ninguna carta de esta colección coincide.';
     showSetCards();
   } catch {
@@ -1674,7 +1751,7 @@ function setSearchMode(m) {
   $('modeCards').classList.toggle('on', m === 'cards');
   $('modeProds').classList.toggle('on', m === 'prods');
   $('searchForm').classList.toggle('prodMode', m === 'prods');
-  $('q').placeholder = m === 'prods' ? 'ETB, blister, bundle, UPC… (ej. ETB Prismatic Evolutions)' : 'Nombre de la carta (ej. Gengar). Vacío = toda la colección';
+  $('q').placeholder = m === 'prods' ? 'ETB, blister, bundle, UPC… (ej. ETB Prismatic Evolutions)' : 'Nombre o código (ej. Gengar, 119/132, MEP 093). Vacío = toda la colección';
   hideSug(); resetResults(); prodResults = [];
 }
 $('modeCards').onclick = () => setSearchMode('cards');
