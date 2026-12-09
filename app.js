@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v33';
+const APP_VERSION = 'v34';
 // Datos: API pública TCGdex (https://tcgdex.dev). Precios de Cardmarket en EUR.
 const API = 'https://api.tcgdex.net/v2';
 const PAGE_SIZE = 24;
@@ -141,7 +141,9 @@ let sugToken = 0, sugTimer = null;
 const setNamesCache = new Map();
 function hideSug() { sugToken++; $('sugList').hidden = true; }
 async function fetchSuggestions(q) {
-  const lang = $('lang').value, setId = $('setSel').value;
+  let lang = $('lang').value;
+  const setId = $('setSel').value;
+  if (lang === 'ja' && !hasJa(q)) lang = 'es';   // en japonés puedes escribir en castellano: sugiero nombres de Pokémon
   let names;
   if (setId) {
     const k = lang + ':' + setId;
@@ -204,7 +206,7 @@ $('q').addEventListener('blur', () => setTimeout(hideSug, 200));
 $('moreBtn').onclick = () => {
   if (searchMode === 'prods') { showMoreProds(); return; }
   if (searchState.setId) showSetCards();
-  else { searchState.page++; runSearch(); }
+  else showMoreCards();
 };
 function resetResults() {
   searchToken++;
@@ -216,15 +218,16 @@ function resetResults() {
 const noImgEl = () => { const d = document.createElement('div'); d.className = 'noimg'; d.textContent = 'Sin imagen'; return d; };
 
 // Dibuja tarjetas y rellena precio y foto que falte en segundo plano.
-function renderCardTiles(list, lang) {
+function renderCardTiles(list, lang0) {
   const tiles = [];
   for (const c of list) {
+    const lang = c._lang || lang0;
     const el = document.createElement('div');
     el.className = 'card resCard';
     el.setAttribute('role', 'button');
     const img = imgUrl(c);
     el.innerHTML = `${img ? `<img loading="lazy" src="${esc(img)}" alt="">` : '<div class="noimg">Cargando…</div>'}
-      <div class="nm">${esc(c.name)}</div><div class="sub">${esc(c.id)}</div><div class="pr">…</div>
+      <div class="nm">${esc(c.name)}${c._enOnly ? ' <span class="badge" title="Solo existe en inglés en la base de datos">EN</span>' : ''}</div><div class="sub">${esc(c.id)}</div><div class="pr">…</div>
       <button type="button" class="addq" aria-label="Añadir a mi colección">+</button>
       <button type="button" class="addw" aria-label="Añadir a mi lista de deseos">♡</button>`;
     el.onclick = () => openCard(c.id, lang);
@@ -233,9 +236,9 @@ function renderCardTiles(list, lang) {
     const aw = el.querySelector('.addw');
     aw.onclick = e => { e.stopPropagation(); quickWish(lang, c.id, aw); };
     $('results').appendChild(el);
-    tiles.push({ el, id: c.id });
+    tiles.push({ el, id: c.id, lang });
   }
-  loadPrices(tiles, lang, searchToken);
+  loadPrices(tiles, lang0, searchToken);
 }
 async function loadPrices(tiles, lang, token) {
   const queue = [...tiles];
@@ -244,7 +247,7 @@ async function loadPrices(tiles, lang, token) {
       const t = queue.shift();
       const pr = t.el.querySelector('.pr');
       try {
-        const card = await getCard(lang, t.id);
+        const card = await getCard(t.lang || lang, t.id);
         const sub = t.el.querySelector('.sub');
         if (card.set?.name) sub.innerHTML = `<b class="setname">${esc(card.set.name)}</b><br>${esc(card.localId)}${card.set.cardCount?.official ? '/' + esc(card.set.cardCount.official) : ''}${card.rarity ? ' · ' + esc(card.rarity) : ''}`;
         const p = priceOf(card, card.variants_detailed?.[0]?.variantId);
@@ -267,21 +270,62 @@ async function loadPrices(tiles, lang, token) {
   await Promise.all([worker(), worker(), worker(), worker()]);
 }
 
+const hasJa = t => /[\u3040-\u30ff\u3400-\u9fff]/.test(t);
+let cardResults = [], cardShown = 0;
+// Búsqueda en japonés escribiendo en castellano/inglés: se averigua el número de Pokédex (p. ej. Pikachu = 25) y se buscan las cartas japonesas con ese número.
+async function jaViaDex(q) {
+  const qs = encodeURIComponent(q);
+  let dex = null, shown = '';
+  for (const l of ['es', 'en']) {
+    const hits = await api(`/${l}/cards?name=${qs}&pagination:page=1&pagination:itemsPerPage=12`).catch(() => []);
+    for (const h of hits.slice(0, 6)) {
+      const d = await getCard(l, h.id).catch(() => null);
+      if (d?.dexId?.length) { dex = d.dexId; shown = d.name; break; }
+    }
+    if (dex) break;
+  }
+  if (!dex) return { list: [], note: 'No encuentro ese nombre. En japonés, las cartas de Entrenador y las Energías solo se pueden buscar escribiendo el nombre en japonés (o eligiendo la colección).' };
+  const sfx = (norm(q).match(/\b(ex|gx|vmax|vstar|v|break)\b/) || [])[1];
+  const re = sfx ? ({ ex: /ex/i, gx: /gx/i, vmax: /vmax/i, vstar: /vstar/i, v: /v(?!max|star)/i, break: /break/i })[sfx] : null;
+  let list = await api(`/ja/cards?dexId=eq:${dex[0]}&pagination:page=1&pagination:itemsPerPage=500`).catch(() => []);
+  if (re) list = list.filter(c => re.test(c.name));
+  return { list, note: `${shown} → Pokédex n.º ${dex[0]}: cartas japonesas de ese Pokémon${sfx ? ` (solo "${sfx}")` : ''}.` };
+}
 async function runSearch() {
-  const { q, lang, page } = searchState;
+  const { q, lang } = searchState;
   const token = searchToken;
   $('searchMsg').textContent = 'Buscando…';
   $('moreBtn').hidden = true;
   try {
-    const list = await api(`/${lang}/cards?name=${encodeURIComponent(q)}&pagination:page=${page}&pagination:itemsPerPage=${PAGE_SIZE}`);
+    let list, note = '';
+    if (lang === 'ja' && !hasJa(q)) {
+      const r = await jaViaDex(q);
+      list = r.list.map(c => ({ ...c, _lang: 'ja' })); note = r.note;
+    } else {
+      const own = await api(`/${lang}/cards?name=${encodeURIComponent(q)}&pagination:page=1&pagination:itemsPerPage=500`);
+      list = own.map(c => ({ ...c, _lang: lang }));
+      if (lang !== 'en' && lang !== 'ja') {   // cartas nuevas que en la base de datos solo existen en inglés (promos MEP…)
+        const en = await api(`/en/cards?name=${encodeURIComponent(q)}&pagination:page=1&pagination:itemsPerPage=500`).catch(() => []);
+        const ids = new Set(own.map(c => c.id));
+        const extra = en.filter(c => !ids.has(c.id)).map(c => ({ ...c, _lang: 'en', _enOnly: true }));
+        list = list.concat(extra);
+        if (extra.length) note = `${extra.length} carta${extra.length > 1 ? 's' : ''} que en la base de datos solo existe${extra.length > 1 ? 'n' : ''} en inglés (marcadas EN), al final de la lista.`;
+      }
+    }
     if (token !== searchToken) return;
-    if (!list.length && page === 1) { $('searchMsg').textContent = 'Sin resultados.'; return; }
-    $('searchMsg').textContent = '';
-    renderCardTiles(list, lang);
-    $('moreBtn').hidden = list.length < PAGE_SIZE;
+    cardResults = list; cardShown = 0;
+    if (!list.length) { $('searchMsg').textContent = note || 'Sin resultados.'; return; }
+    $('searchMsg').textContent = `${list.length} resultados. ${note}`.trim();
+    showMoreCards();
   } catch (err) {
     $('searchMsg').textContent = 'Error de red. Inténtalo de nuevo.';
   }
+}
+function showMoreCards() {
+  const chunk = cardResults.slice(cardShown, cardShown + PAGE_SIZE);
+  cardShown += chunk.length;
+  renderCardTiles(chunk, searchState.lang);
+  $('moreBtn').hidden = cardShown >= cardResults.length;
 }
 
 // ---------- Cartas de una colección (con filtro opcional por nombre) ----------
@@ -292,7 +336,9 @@ async function openSet() {
   try {
     const set = await api(`/${lang}/sets/${encodeURIComponent(setId)}`);
     if (token !== searchToken) return;
-    setCards = (set.cards || []).filter(c => !q || norm(c.name).includes(norm(q)));
+    let pass = c => !q || norm(c.name).includes(norm(q));
+    if (lang === 'ja' && q && !hasJa(q)) { const ids = new Set((await jaViaDex(q)).list.map(c => c.id)); pass = c => ids.has(c.id); }
+    setCards = (set.cards || []).filter(pass);
     setShown = 0;
     $('searchMsg').textContent = setCards.length
       ? `${set.name}: ${setCards.length} cartas${q ? ` con "${q}"` : ''}.`
@@ -706,15 +752,30 @@ function shrinkQty(it, delta) {
   it.qty += delta;
   if (it.qty > 0 && it.costQty > it.qty) { it.costQty = it.qty; it.costTotal = avg * it.qty; }
 }
+let collTab = 'cards';
+const collFilter = () => norm($('collQ').value.trim());
+function setCollTab(t) {
+  collTab = t;
+  $('cTabCards').classList.toggle('on', t === 'cards'); $('cTabProds').classList.toggle('on', t === 'prods');
+  $('collCards').hidden = t !== 'cards'; $('collProds').hidden = t !== 'prods';
+  $('collQ').placeholder = t === 'cards' ? 'Buscar en mis cartas (nombre, colección, estado…)' : 'Buscar en mis productos sellados…';
+  renderColl();
+}
 function renderColl() {
   renderTotals();
   renderSummary();
+  $('cCountCards').textContent = coll.length ? `(${coll.reduce((a, c) => a + c.qty, 0)})` : '';
+  $('cCountProds').textContent = prods.length ? `(${prods.reduce((a, p) => a + p.qty, 0)})` : '';
+  const fq = collFilter();
+  const cardMatch = c => !fq || norm([c.name, c.set, c.variant, c.id, c.cond, LANG_NAME[c.lang], c.note].filter(Boolean).join(' ')).includes(fq);
   const box = $('collList');
   box.className = 'grid';
+  const shownCards = coll.filter(cardMatch);
   if (!coll.length) { box.className = ''; box.innerHTML = '<p class="msg">Aún no tienes cartas. Búscalas y añádelas.</p>'; }
+  else if (!shownCards.length) { box.className = ''; box.innerHTML = `<p class="msg">Ninguna carta coincide con "${esc($('collQ').value.trim())}".</p>`; }
   else {
     box.innerHTML = '';
-    for (const c of [...coll].sort((a, b) => (cur(b) ?? 0) * b.qty - (cur(a) ?? 0) * a.qty)) {
+    for (const c of [...shownCards].sort((a, b) => (cur(b) ?? 0) * b.qty - (cur(a) ?? 0) * a.qty)) {
       const el = document.createElement('div');
       el.className = 'card collcard';
       const pl = profitOf(c, cur(c));
@@ -762,9 +823,11 @@ function renderColl() {
 const prodTotal = () => prods.reduce((a, p) => a + (p.value ?? 0) * p.qty, 0);
 function renderProds() {
   const box = $('prodList');
+  const fq = collFilter(), list = prods.filter(p => !fq || norm([p.name, p.type, LANG_NAME[p.lang] || p.lang, p.note].filter(Boolean).join(' ')).includes(fq));
   if (!prods.length) { box.innerHTML = '<p class="msg">Sin productos. Pulsa "+ Producto" para añadir un ETB, blister, etc.</p>'; return; }
+  if (!list.length) { box.innerHTML = `<p class="msg">Ningún producto coincide con "${esc($('collQ').value.trim())}".</p>`; return; }
   box.innerHTML = '';
-  for (const p of prods) {
+  for (const p of list) {
     const row = document.createElement('div');
     row.className = 'row';
     row.innerHTML = `${p.photo ? `<img src="${esc(p.photo)}" alt="">` : '<div class="noimg">📦</div>'}
@@ -844,6 +907,9 @@ function openProduct(p) {
   };
 }
 $('addProdBtn').onclick = () => openProduct(null);
+$('cTabCards').onclick = () => setCollTab('cards');
+$('cTabProds').onclick = () => setCollTab('prods');
+$('collQ').oninput = () => renderColl();
 
 // ---------- Actualización de precios (al abrir la app) ----------
 let refreshing = false;
@@ -1199,12 +1265,27 @@ function showGate() {
   renderAuthForm($('gateForm'), async () => { g.remove(); toast('Sesión iniciada'); await startFlow(); });
   $('gateSkip').onclick = () => { localStorage.setItem(SKIP_KEY, '1'); g.remove(); startFlow(); };
 }
+// Aviso de colecciones nuevas: compara con las que ya conocías (solo avisa a partir de la segunda vez)
+async function checkNewSets() {
+  try {
+    const seen = JSON.parse(localStorage.getItem('tcg-seen-sets') || 'null');
+    const out = {}, news = [];
+    for (const l of ['es', 'en']) {
+      const sets = setList[l] || (setList[l] = (await api(`/${l}/sets`)).reverse());
+      out[l] = sets.map(x => x.id);
+      if (seen?.[l]) { const old = new Set(seen[l]); sets.filter(x => !old.has(x.id)).forEach(x => news.push(`${x.name} (${l === 'es' ? 'ES' : 'EN'})`)); }
+    }
+    localStorage.setItem('tcg-seen-sets', JSON.stringify(out));
+    if (news.length) { toast(`Colecciones nuevas: ${news.slice(0, 3).join(', ')}${news.length > 3 ? '…' : ''}`); $('refreshMsg').textContent = `Colecciones nuevas desde la última vez: ${news.join(', ')}.`; }
+  } catch {}
+}
 async function startFlow() {
   if (session) await syncNow();   // primero trae lo de tus otros dispositivos
   idleStatus();
   wishCount();
   if (coll.length || prods.length) { if ($('viewColl').hidden && $('viewWish').hidden) showTab('coll'); refreshPrices(); }
   refreshCatalogValues(); if (wish.length) refreshWish();
+  checkNewSets();
 }
 $('accBtn').onclick = openAccount;
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(); });

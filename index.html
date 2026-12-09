@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="TCG Precios">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="stylesheet" href="style.css?v=33">
+<link rel="stylesheet" href="style.css?v=34">
 <title>TCG Precios</title>
 </head>
 <body>
@@ -66,10 +66,10 @@
     <p id="syncStatus" class="msg"></p>
     <p id="refreshMsg" class="msg"></p>
     <div id="summary"></div>
-    <h3 class="sec">Cartas</h3>
-    <div id="collList"></div>
-    <div class="secHead"><h3 class="sec">Productos (ETB, blisters…)</h3><button id="addProdBtn" type="button">+ Producto</button></div>
-    <div id="prodList"></div>
+    <div class="seg"><button type="button" id="cTabCards" class="on">Cartas <span id="cCountCards"></span></button><button type="button" id="cTabProds">Sellados <span id="cCountProds"></span></button></div>
+    <input id="collQ" type="search" class="collQ" placeholder="Buscar en mis cartas (nombre, colección, estado…)" autocomplete="off">
+    <div id="collCards"><div id="collList"></div></div>
+    <div id="collProds" hidden><div class="secHead"><h3 class="sec">Productos sellados</h3><button id="addProdBtn" type="button">+ Producto</button></div><div id="prodList"></div></div>
     <details class="backup">
       <summary>Copia de seguridad y ajustes</summary>
       <p class="stats">Guarda tu colección en un archivo, o recupérala desde uno. Con una cuenta iniciada ya se guarda sola en la nube; esto es un extra (y la única copia si usas la app sin cuenta).</p>
@@ -94,7 +94,7 @@
   <span>Versión <b id="appVersion"></b> · <a href="privacidad.html">Privacidad</a> · <a href="terminos.html">Términos</a></span>
   <button id="updateAppBtn" type="button">Buscar actualización de la app</button>
 </footer>
-<script src="config.js?v=33"></script>
-<script src="app.js?v=33"></script>
+<script src="config.js?v=34"></script>
+<script src="app.js?v=34"></script>
 </body>
 </html>

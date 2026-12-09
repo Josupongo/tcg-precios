@@ -23,3 +23,9 @@ Cada producto sale una sola vez, con sus **ediciones** dentro (Normal, Pokémon 
 5. Tras unos minutos, `data/sealed.json` se actualizará solo cada día. Si falla, mira el aviso rojo en la pestaña Actions.
 
 También puedes pedirme que lo regenere cuando quieras (yo lo hago aquí y te doy el archivo).
+
+
+## Cómo se enteran de las novedades (resumen)
+- **Cartas y colecciones de cartas:** salen solas. La app consulta TCGdex cada vez que buscas, así que cuando TCGdex añade una colección o una carta, aparece. La app además avisa al abrirla si hay colecciones nuevas desde la última vez.
+  Ojo: TCGdex a veces tarda en añadir las cartas en español. Si una carta solo existe en inglés, la app la enseña al final de la lista marcada con **EN**.
+- **Productos sellados:** salen del archivo `data/sealed.json`. Para que se actualice solo cada día hay que activar el flujo de GitHub de arriba (una sola vez). Sin eso, hay que regenerarlo a mano.
