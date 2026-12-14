@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="TCG Precios">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="stylesheet" href="style.css?v=35">
+<link rel="stylesheet" href="style.css?v=38">
 <title>TCG Precios</title>
 </head>
 <body>
@@ -58,6 +58,7 @@
     <div class="toolbar">
       <button id="refreshBtn">Actualizar precios</button>
       <button id="chartBtn">Gráfico</button>
+      <button id="shareBtn">📤 Compartir</button>
       <button id="accBtn">☁ Cuenta</button>
     </div>
     <label class="valRow">Valorar con:
@@ -90,11 +91,12 @@
   </div>
 </div>
 
+<div id="shareBar" class="shareBar" hidden><span id="shareCount"></span><button id="shareAll" type="button">Todas</button><button id="shareNext" type="button" disabled>Siguiente ›</button></div>
 <footer class="foot">
   <span>Versión <b id="appVersion"></b> · <a href="privacidad.html">Privacidad</a> · <a href="terminos.html">Términos</a></span>
   <button id="updateAppBtn" type="button">Buscar actualización de la app</button>
 </footer>
-<script src="config.js?v=35"></script>
-<script src="app.js?v=35"></script>
+<script src="config.js?v=38"></script>
+<script src="app.js?v=38"></script>
 </body>
 </html>

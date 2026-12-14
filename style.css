@@ -149,3 +149,19 @@ h2{font-size:18px;margin:0 0 4px}h3{font-size:14px;color:var(--mut);margin:14px 
 .pctBox.cmReady .pctOther{border-color:#1e88e5;font-size:22px;font-weight:700;padding:12px}
 
 .collQ{width:100%;margin:0 0 10px;padding:10px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--fg);font-size:16px}
+
+
+.shareBar{position:fixed;left:0;right:0;bottom:0;z-index:40;display:flex;align-items:center;gap:8px;padding:10px 12px calc(env(safe-area-inset-bottom) + 10px);background:#1d2433;border-top:1px solid var(--bd);box-shadow:0 -6px 20px rgba(0,0,0,.5)}
+.shareBar[hidden]{display:none}.shareBar span{flex:1;font-size:14px}.shareBar button{padding:10px 14px;border-radius:10px;border:0;background:var(--card);color:var(--fg);font-weight:600}
+.shareBar #shareNext{background:var(--acc);color:#111}.shareBar #shareNext:disabled{opacity:.4}
+body.sharing main{padding-bottom:90px}
+.selectable{position:relative;cursor:pointer;opacity:.82}.selectable.picked{opacity:1;outline:3px solid var(--acc)}
+.tick{position:absolute;top:8px;left:8px;z-index:3;width:28px;height:28px;border-radius:50%;border:2px solid #fff;background:#0009;color:#111;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:16px}
+.selectable.picked .tick{background:var(--acc);border-color:var(--acc)}
+.row.selectable .tick{position:static;flex:none}
+.shotWrap{margin-top:14px}.shot{width:100%;border-radius:10px;border:1px solid var(--bd)}
+
+.photoRow{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.ph{position:relative;width:76px;height:106px}.ph img{width:100%;height:100%;object-fit:cover;border-radius:8px;border:1px solid var(--bd)}
+.phDel{position:absolute;top:-6px;right:-6px;width:24px;height:24px;border-radius:50%;border:0;background:var(--down);color:#fff;font-size:13px;line-height:1}
+.phBtn{display:block;text-align:center;cursor:pointer;margin-top:0!important}
+.gallery{align-items:flex-start;overflow:auto}.galIn{width:100%;max-width:520px;margin:0 auto;padding:12px}.galIn p{color:#fff;text-align:center;font-size:14px}.galIn img{display:block;width:100%;margin:10px 0;border-radius:10px}

@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 'v35';
+const APP_VERSION = 'v38';
 // Datos: API pública TCGdex (https://tcgdex.dev). Precios de Cardmarket en EUR.
 const API = 'https://api.tcgdex.net/v2';
 const PAGE_SIZE = 24;
@@ -649,7 +649,8 @@ function purchaseHtml(c) {   // precio de compra (lo que pagaste)
     <button class="primary" id="ecSave">Guardar</button></div>`;
 }
 function sellHtml() {
-  return `<div class="sugbox"><div class="stats"><b>Vender la carta</b> · prepara el anuncio (título, descripción y precio)</div>
+  return `<div class="sugbox"><div class="stats"><b>📸 Fotos de tu carta (para vender)</b></div><div id="ecPhotos"></div></div>
+    <div class="sugbox"><div class="stats"><b>Vender la carta</b> · prepara el anuncio (título, descripción y precio)</div>
     <div class="copyrow"><button class="ghost" data-sell="wallapop" type="button">Wallapop</button><button class="ghost" data-sell="vinted" type="button">Vinted</button><button class="ghost" data-sell="ebay" type="button">eBay</button></div></div>`;
 }
 function moreHtml(c) {   // el resto, plegado al final
@@ -710,17 +711,90 @@ async function openCardChart(c) {
   if ($('ecPhotoDel')) $('ecPhotoDel').onclick = () => { c.photo = null; save(); renderColl(); openCardChart(c); };
   $('ecCond').onclick = () => openCondition(c);
   document.querySelectorAll('[data-sell]').forEach(b => b.onclick = () => openSell(c, 'card', b.dataset.sell));
+  mountPhotos($('ecPhotos'), c.key, c.name);
   $('ecDel').onclick = () => {
-    if (confirm('¿Quitar esta carta de tu colección?')) { coll = coll.filter(x => x !== c); save(); renderColl(); $('sheet').hidden = true; }
+    if (confirm('¿Quitar esta carta de tu colección?')) { coll = coll.filter(x => x !== c); phDelAll(c.key); save(); renderColl(); $('sheet').hidden = true; }
   };
 }
 
+
+// ---------- Fotos de tu carta para vender (se guardan en el móvil, no en la nube) ----------
+// Se guardan en la memoria del navegador (IndexedDB), que admite muchas más fotos que el resto de datos de la app.
+const PH_DB = 'tcg-photos', PH_STORE = 'photos', PH_MAX = 8;
+function phDB() {
+  return new Promise((res, rej) => {
+    if (typeof indexedDB === 'undefined') return rej(new Error('sin IndexedDB'));
+    const r = indexedDB.open(PH_DB, 1);
+    r.onupgradeneeded = () => { const s = r.result.createObjectStore(PH_STORE, { keyPath: 'id' }); s.createIndex('item', 'item'); };
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+const idbReq = rq => new Promise((res, rej) => { rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error); });
+async function phList(item) { const db = await phDB(); const l = await idbReq(db.transaction(PH_STORE).objectStore(PH_STORE).index('item').getAll(item)); return l.sort((a, b) => a.t - b.t); }
+async function phAdd(item, blob) { const db = await phDB(); await idbReq(db.transaction(PH_STORE, 'readwrite').objectStore(PH_STORE).put({ id: item + '#' + Date.now() + Math.random().toString(36).slice(2, 5), item, blob, t: Date.now() })); }
+async function phDel(id) { const db = await phDB(); await idbReq(db.transaction(PH_STORE, 'readwrite').objectStore(PH_STORE).delete(id)); }
+async function phDelAll(item) { try { for (const p of await phList(item)) await phDel(p.id); } catch {} }
+function resizeToBlob(file, max = 1600, q = 0.85) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      c.toBlob(b => (b ? res(b) : rej(new Error('No se pudo procesar la foto'))), 'image/jpeg', q);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('No se pudo leer la foto')); };
+    img.src = url;
+  });
+}
+function openGallery(urls) {   // por si el móvil no deja compartir archivos: se ven las fotos y se guardan manteniendo pulsado
+  const d = document.createElement('div'); d.className = 'lightbox gallery';
+  d.innerHTML = `<div class="galIn"><p>Mantén pulsada cada foto y elige <b>Guardar en Fotos</b>. Toca fuera para cerrar.</p>${urls.map(u => `<img src="${esc(u)}" alt="">`).join('')}</div>`;
+  d.onclick = e => { if (e.target === d) d.remove(); };
+  document.body.appendChild(d);
+}
+async function mountPhotos(box, item, name) {
+  const slug = String(name || 'carta').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'carta';
+  const draw = async () => {
+    let list;
+    try { list = await phList(item); } catch { box.innerHTML = '<p class="stats">Este navegador no permite guardar fotos aquí.</p>'; return; }
+    const urls = list.map(p => URL.createObjectURL(p.blob));
+    box.innerHTML = `<div class="photoRow">${list.map((p, i) => `<div class="ph"><img src="${urls[i]}" alt="" data-i="${i}"><button class="phDel" data-id="${esc(p.id)}" type="button" aria-label="Quitar foto">✕</button></div>`).join('') || '<p class="stats">Aún no hay fotos.</p>'}</div>
+      <div class="copyrow" style="grid-template-columns:1fr 1fr"><label class="ghost phBtn">📷 Hacer foto<input class="phCam" type="file" accept="image/*" capture="environment" hidden></label><label class="ghost phBtn">🖼 Elegir fotos<input class="phGal" type="file" accept="image/*" multiple hidden></label></div>
+      ${list.length ? '<button class="ghost phShare" type="button">📤 Pasar estas fotos al móvil / enviar</button>' : ''}
+      <p class="stats phMsg">${list.length ? `${list.length} de ${PH_MAX} fotos. ` : ''}Se guardan solo en este dispositivo (no se sincronizan).</p>`;
+    box.querySelectorAll('.ph img').forEach(im => { im.onclick = () => openLightbox(im.src); });
+    box.querySelectorAll('.phDel').forEach(b => { b.onclick = async () => { if (confirm('¿Quitar esta foto?')) { await phDel(b.dataset.id); draw(); } }; });
+    const add = async files => {
+      const room = PH_MAX - list.length;
+      if (!files.length) return;
+      if (room <= 0) { toast(`Máximo ${PH_MAX} fotos`); return; }
+      const msg = box.querySelector('.phMsg'); if (msg) msg.textContent = 'Guardando fotos…';
+      try { for (const f of [...files].slice(0, room)) await phAdd(item, await resizeToBlob(f)); if (files.length > room) toast(`Solo caben ${PH_MAX} fotos`); }
+      catch (e) { toast(e.message || 'No se pudo guardar la foto'); }
+      draw();
+    };
+    box.querySelector('.phCam').onchange = e => { add(e.target.files); e.target.value = ''; };
+    box.querySelector('.phGal').onchange = e => { add(e.target.files); e.target.value = ''; };
+    const sh = box.querySelector('.phShare');
+    if (sh) sh.onclick = async () => {   // se usan las fotos ya cargadas para que iPhone acepte el gesto
+      const files = list.map((p, i) => new File([p.blob], `${slug}-${i + 1}.jpg`, { type: 'image/jpeg' }));
+      try { if (navigator.canShare?.({ files })) { await navigator.share({ files, title: name }); return; } }
+      catch (e) { if (e && e.name === 'AbortError') return; }
+      openGallery(urls);
+    };
+  };
+  await draw();
+}
 
 // ---------- Vender en Wallapop (prepara el anuncio; tú subes fotos y publicas) ----------
 const COND_CARD = ['Near Mint (NM)', 'Mint (MT)', 'Excelente (EX)', 'Buena (GD)', 'Poco jugada (LP)', 'Jugada (PL)', 'Mala (PO)'];
 const COND_PROD = ['Nuevo, sellado', 'Abierto', 'Sellado con daños leves en la caja'];
 const LANG_NAME = { es: 'Español', en: 'Inglés', ja: 'Japonés', fr: 'Francés', de: 'Alemán', it: 'Italiano', pt: 'Portugués', otro: '' };
 const WALLA_MARGINS = [0, 5, 10, 15, 20, 25, 30, 35, 40, 50];
+const SALE_LINES_KEY = 'tcg-sale-lines';
+let saleLines = ['Precio negociable.', 'Envío bien protegido.'];
+try { const v = JSON.parse(localStorage.getItem(SALE_LINES_KEY)); if (Array.isArray(v)) saleLines = v; } catch {}
 function copyNow(text) { // copia sin esperar, para no perder el permiso del toque antes de abrir otra página
   const legacy = () => {
     const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select();
@@ -756,12 +830,13 @@ function openSell(it, kind, site = 'wallapop') {
     : `${it.name} Pokémon TCG ${LANG_NAME[it.lang] || ''}`.trim());
   const mkDesc = () => (isCard
     ? [`Carta Pokémon TCG: ${it.name}`, `Colección: ${it.set}`, `Número: ${num}`, `Idioma: ${LANG_NAME[it.lang]}`, `Variante: ${it.variant}`, `Estado: ${st.cond}`,
-        it.qty > 1 ? `Unidades disponibles: ${it.qty}` : null, 'Precio negociable.', 'Envío bien protegido.']
+        it.qty > 1 ? `Unidades disponibles: ${it.qty}` : null, ...saleLines]
     : [`Producto Pokémon TCG: ${it.name}`, `Tipo: ${it.type}`, it.lang && it.lang !== 'otro' ? `Idioma: ${LANG_NAME[it.lang]}` : null, `Estado: ${st.cond}`,
-        it.qty > 1 ? `Unidades disponibles: ${it.qty}` : null, it.note || null, 'Precio negociable.', 'Envío bien protegido.']
+        it.qty > 1 ? `Unidades disponibles: ${it.qty}` : null, it.note || null, ...saleLines]
   ).filter(Boolean).join('\n');
   openSheet(`<h2>Vender en ${siteName}</h2>
-    <p class="stats">${siteName} no deja publicar desde otra app. Aquí tienes el anuncio preparado: copias cada campo, subes tus fotos reales y publicas.</p>
+    <p class="stats">${siteName} no deja publicar desde otra app. Aquí tienes el anuncio preparado: pasas las fotos al móvil, copias cada campo y publicas.</p>
+    <div class="sugbox"><div class="stats"><b>1 · Fotos de tu carta</b></div><div id="wPhotos"></div></div>
     <div class="form">
       <label>Estado<select id="wCond">${conds.map(c => `<option>${esc(c)}</option>`).join('')}</select></label>
       <label>Margen de negociación sobre el ${isCard ? (it.ref != null ? 'precio de Cardmarket que apuntaste' : 'la media de ventas') : 'valor que pusiste'}<select id="wMargin">${WALLA_MARGINS.map(m => `<option value="${m}" ${m === st.margin ? 'selected' : ''}>+${m}%</option>`).join('')}</select></label>
@@ -769,6 +844,7 @@ function openSell(it, kind, site = 'wallapop') {
       <label>Precio del anuncio (€)<input id="wPrice" type="text" inputmode="decimal"></label>
       <label>Título <span id="wTLen" class="stats"></span><input id="wTitle" type="text"></label>
       <label>Descripción<textarea id="wDesc" rows="9"></textarea></label>
+      <label>Mis frases fijas (una por línea; se guardan para todos tus anuncios)<textarea id="wLines" rows="3">${esc(saleLines.join('\n'))}</textarea></label>
     </div>
     <div class="copyrow"><button class="ghost" id="wCopyT">Copiar título</button><button class="ghost" id="wCopyD">Copiar descripción</button><button class="ghost" id="wCopyP">Copiar precio</button></div>
     <button class="primary" id="wOpen">Copiar título y abrir ${siteName} ↗</button>
@@ -781,6 +857,8 @@ function openSell(it, kind, site = 'wallapop') {
     $('wTLen').textContent = `(${$('wTitle').value.length} caracteres)`;
   };
   fill({ price: true, text: true });
+  $('wLines').onchange = () => { saleLines = $('wLines').value.split('\n').map(x => x.trim()).filter(Boolean); localStorage.setItem(SALE_LINES_KEY, JSON.stringify(saleLines)); fill({ text: true }); };
+  mountPhotos($('wPhotos'), isCard ? it.key : 'p:' + it.id, it.name);
   $('wCond').onchange = () => { st.cond = $('wCond').value; fill({ text: true }); };
   $('wMargin').onchange = () => { st.margin = parseInt($('wMargin').value, 10); fill({ price: true }); };
   $('wTitle').oninput = () => { $('wTLen').textContent = `(${$('wTitle').value.length} caracteres)`; };
@@ -833,6 +911,7 @@ let collTab = 'cards';
 const collFilter = () => norm($('collQ').value.trim());
 function setCollTab(t) {
   collTab = t;
+  if (typeof shareSel !== 'undefined' && shareSel.size) { shareSel.clear(); updateShareBar(); }
   $('cTabCards').classList.toggle('on', t === 'cards'); $('cTabProds').classList.toggle('on', t === 'prods');
   $('collCards').hidden = t !== 'cards'; $('collProds').hidden = t !== 'prods';
   $('collQ').placeholder = t === 'cards' ? 'Buscar en mis cartas (nombre, colección, estado…)' : 'Buscar en mis productos sellados…';
@@ -880,7 +959,9 @@ function renderColl() {
           <div class="pl tot"><span>Total</span><b>${eur((cur(c) ?? 0) * c.qty)}</b></div>
         </div>
         <div class="qty" style="justify-content:center"><button data-a="-">−</button><span>${c.qty}</span><button data-a="+">+</button></div>`;
-      const open = () => openCardChart(c);
+      const picked = shareMode && shareSel.has(shareKey(c, false));
+      if (shareMode) { el.classList.add('selectable'); if (picked) el.classList.add('picked'); el.insertAdjacentHTML('afterbegin', `<span class="tick">${picked ? '✓' : ''}</span>`); const q = el.querySelector('.qty'); if (q) q.hidden = true; }
+      const open = () => (shareMode ? toggleShare(c, false) : openCardChart(c));
       el.querySelector('.nm').onclick = open;
       const im = el.querySelector('img, .noimg'); if (im) im.onclick = open;
       el.querySelector('.sub').onclick = open;
@@ -912,8 +993,11 @@ function renderProds() {
         <small>${p.value != null ? `${eur(p.value)} c/u (valor puesto por ti)` : 'Sin valor actual: toca para ponerlo'}</small>${costLine(p, p.value)}</div>
       <div class="right"><b>${eur((p.value ?? 0) * p.qty)}</b>
         <div class="qty"><button data-a="-">−</button><span>${p.qty}</span><button data-a="+">+</button></div></div>`;
-    row.querySelector('.info').onclick = () => openProduct(p);
-    const im = row.querySelector('img'); if (im) im.onclick = () => openProduct(p);
+    const picked = shareMode && shareSel.has(shareKey(p, true));
+    if (shareMode) { row.classList.add('selectable'); if (picked) row.classList.add('picked'); row.insertAdjacentHTML('afterbegin', `<span class="tick">${picked ? '✓' : ''}</span>`); const q = row.querySelector('.qty'); if (q) q.hidden = true; }
+    const openP = () => (shareMode ? toggleShare(p, true) : openProduct(p));
+    row.querySelector('.info').onclick = openP;
+    const im = row.querySelector('img'); if (im) im.onclick = openP;
     row.querySelectorAll('.qty button').forEach(b => b.onclick = () => {
       shrinkQty(p, b.dataset.a === '+' ? 1 : -1);
       if (p.qty <= 0) prods = prods.filter(x => x !== p);
@@ -959,6 +1043,7 @@ function openProduct(p) {
       <img id="pPrev" class="prodPrev" ${d.photo ? `src="${esc(d.photo)}"` : 'hidden'} alt="">
     </div>
     <button type="button" class="ghost" id="pCm">Buscar precio en Cardmarket ↗</button>
+    ${isNew ? '' : '<div class="sugbox"><div class="stats"><b>📸 Fotos de tu producto (para vender)</b></div><div id="pPhotos"></div></div>'}
     <button class="primary" id="pSave">Guardar</button>
     ${isNew ? '' : '<button class="ghost" id="pSell">Vender en Wallapop</button><button class="danger" id="pDel" style="margin-top:8px">Eliminar producto</button>'}
     <p class="msg">Si lo añades desde la búsqueda de productos, el valor sale del catálogo; si lo creas a mano, lo actualizas tú mirando Cardmarket.</p>`);
@@ -979,8 +1064,9 @@ function openProduct(p) {
     save(); renderColl(); $('sheet').hidden = true;
   };
   if (!isNew) $('pSell').onclick = () => openSell(p, 'prod');
+  if (!isNew) mountPhotos($('pPhotos'), 'p:' + p.id, p.name);
   if (!isNew) $('pDel').onclick = () => {
-    if (confirm('¿Eliminar este producto?')) { prods = prods.filter(x => x !== p); save(); renderColl(); $('sheet').hidden = true; }
+    if (confirm('¿Eliminar este producto?')) { prods = prods.filter(x => x !== p); phDelAll('p:' + p.id); save(); renderColl(); $('sheet').hidden = true; }
   };
 }
 $('addProdBtn').onclick = () => openProduct(null);
@@ -2191,6 +2277,157 @@ function openInspector(c, onCentering) {
     };
   };
   for (const id of ['inCam', 'inGal']) $(id).onchange = e => { const f = e.target.files[0]; if (f) load(f); e.target.value = ''; };
+}
+
+// ---------- Compartir cartas (imagen o texto por WhatsApp) ----------
+// Eliges cartas de tu colección y la app crea una imagen con ellas (foto, nombre, estado y precio si quieres) o un texto,
+// y lo envías con el menú de compartir del móvil (WhatsApp, etc.). No sube nada a ningún servidor.
+let shareMode = false;
+const shareSel = new Set();
+const shareKey = (it, isProd) => (isProd ? 'p:' + it.id : 'c:' + it.key);
+function setShareMode(on) {
+  shareMode = on; shareSel.clear();
+  $('shareBtn').textContent = on ? '✕ Salir de compartir' : '📤 Compartir';
+  $('shareBar').hidden = !on; updateShareBar();
+  document.body.classList.toggle('sharing', on);
+  renderColl();
+}
+function toggleShare(it, isProd) {
+  const k = shareKey(it, isProd);
+  if (shareSel.has(k)) shareSel.delete(k); else shareSel.add(k);
+  updateShareBar(); renderColl();
+}
+function updateShareBar() {
+  const n = shareSel.size;
+  $('shareCount').textContent = n ? `${n} seleccionada${n > 1 ? 's' : ''}` : 'Toca las cartas que quieres enseñar';
+  $('shareNext').disabled = !n;
+}
+function visibleShareItems() {   // lo que se ve ahora en la pestaña actual (respeta el buscador)
+  const fq = collFilter();
+  if (collTab === 'prods') return prods.filter(p => !fq || norm([p.name, p.type, LANG_NAME[p.lang] || p.lang, p.note].filter(Boolean).join(' ')).includes(fq)).map(p => [p, true]);
+  return coll.filter(c => !fq || norm([c.name, c.set, c.variant, c.id, c.cond, LANG_NAME[c.lang], c.note].filter(Boolean).join(' ')).includes(fq)).map(c => [c, false]);
+}
+$('shareBtn').onclick = () => setShareMode(!shareMode);
+$('shareAll').onclick = () => { const items = visibleShareItems(); const all = items.every(([it, p]) => shareSel.has(shareKey(it, p))); items.forEach(([it, p]) => (all ? shareSel.delete(shareKey(it, p)) : shareSel.add(shareKey(it, p)))); updateShareBar(); renderColl(); };
+$('shareNext').onclick = () => openShareSheet();
+
+const shareData = () => [
+  ...coll.filter(c => shareSel.has(shareKey(c, false))).map(c => ({ isProd: false, it: c })),
+  ...prods.filter(p => shareSel.has(shareKey(p, true))).map(p => ({ isProd: true, it: p }))
+];
+function shareLine(d, o) {
+  const it = d.it;
+  const base = d.isProd ? it.value : cur(it);
+  const ask = v => (v < 2 ? Math.max(0.1, Math.round(v * 20) / 20) : v < 20 ? Math.round(v * 2) / 2 : Math.round(v));   // céntimos en las baratas, medios euros, euros enteros en las caras
+  const price = o.price === 'none' || base == null ? null : o.price === 'ask' ? ask((base * o.pct) / 100) : base;
+  const sub = d.isProd ? [it.type, LANG_NAME[it.lang] || ''].filter(Boolean).join(' · ') : [o.info ? it.set : '', o.info ? String(it.id).split('-').pop() : '', o.info ? (LANG_NAME[it.lang] || '') : '', it.variant && o.info ? it.variant : ''].filter(Boolean).join(' · ');
+  const chips = [!d.isProd && o.cond && it.cond ? it.cond : '', o.qty && it.qty > 1 ? `×${it.qty}` : ''].filter(Boolean).join(' · ');
+  return { name: it.name, sub, sub2: d.isProd ? '' : '', chips, price, qty: it.qty || 1, img: shareImgUrl(it) };
+}
+function shareImgUrl(it) {
+  const src = it.photo || it.image;
+  if (!src) return null;
+  const m = String(src).match(/product-images\.tcgplayer\.com\/fit-in\/\d+x\d+\/(\d+)\.jpg/);
+  if (m) return `https://tcgplayer-cdn.tcgplayer.com/product/${m[1]}_in_400x400.jpg`;   // este servidor sí permite usar la imagen en un lienzo
+  return String(src).replace('/low.webp', '/high.webp');
+}
+const loadImg = src => new Promise(res => { if (!src) return res(null); const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => res(im); im.onerror = () => res(null); im.src = src; });
+function rrect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function wrapText(ctx, text, maxW, maxLines) {
+  const words = String(text).split(/\s+/), lines = []; let cur0 = '';
+  for (const w of words) { const t = cur0 ? cur0 + ' ' + w : w; if (ctx.measureText(t).width <= maxW) cur0 = t; else { if (cur0) lines.push(cur0); cur0 = w; } }
+  if (cur0) lines.push(cur0);
+  if (lines.length > maxLines) { lines.length = maxLines; let l = lines[maxLines - 1]; while (l.length > 1 && ctx.measureText(l + '…').width > maxW) l = l.slice(0, -1); lines[maxLines - 1] = l + '…'; }
+  return lines;
+}
+async function makeShareCanvases(lines, o) {
+  const W = 1080, PAD = 28, GAP = 22, COLS = 3, PER = 9;
+  const cw = Math.floor((W - 2 * PAD - (COLS - 1) * GAP) / COLS), imgH = Math.round(cw * 1.4), textH = 160, ch = imgH + textH + 14;
+  const pages = []; for (let i = 0; i < lines.length; i += PER) pages.push(lines.slice(i, i + PER));
+  const out = [];
+  for (let pi = 0; pi < pages.length; pi++) {
+    const pg = pages[pi], rows = Math.ceil(pg.length / COLS);
+    const H = 150 + rows * (ch + GAP) + 70;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#10141d'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#ffcb05'; ctx.font = '700 46px -apple-system, Helvetica, Arial, sans-serif'; ctx.textBaseline = 'alphabetic';
+    ctx.fillText(wrapText(ctx, o.title, W - 2 * PAD, 1)[0] || '', PAD, 74);
+    ctx.fillStyle = '#8f9ab0'; ctx.font = '400 24px -apple-system, Helvetica, Arial, sans-serif';
+    ctx.fillText(`${lines.length} ${o.prod ? 'productos' : 'cartas'}${pages.length > 1 ? ` · parte ${pi + 1} de ${pages.length}` : ''}${o.note ? ' · ' + o.note : ''}`.slice(0, 80), PAD, 114);
+    const imgs = await Promise.all(pg.map(l => loadImg(l.img)));
+    for (let i = 0; i < pg.length; i++) {
+      const l = pg[i], col = i % COLS, row = Math.floor(i / COLS), x = PAD + col * (cw + GAP), y = 150 + row * (ch + GAP);
+      ctx.fillStyle = '#1b2231'; rrect(ctx, x, y, cw, ch, 18); ctx.fill();
+      const im = imgs[i];
+      if (im) { const k = Math.min((cw - 20) / im.width, imgH / im.height), w = im.width * k, h = im.height * k; ctx.drawImage(im, x + (cw - w) / 2, y + 10 + (imgH - h) / 2, w, h); }
+      else { ctx.fillStyle = '#0d111a'; rrect(ctx, x + 10, y + 10, cw - 20, imgH - 10, 12); ctx.fill(); ctx.fillStyle = '#8f9ab0'; ctx.font = '400 22px -apple-system, Helvetica, Arial, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('Sin imagen', x + cw / 2, y + imgH / 2); ctx.textAlign = 'left'; }
+      let ty = y + imgH + 38;
+      ctx.fillStyle = '#eef1f7'; ctx.font = '700 25px -apple-system, Helvetica, Arial, sans-serif';
+      for (const t of wrapText(ctx, l.name, cw - 24, 2)) { ctx.fillText(t, x + 12, ty); ty += 29; }
+      ctx.fillStyle = '#8f9ab0'; ctx.font = '400 19px -apple-system, Helvetica, Arial, sans-serif';
+      for (const t of wrapText(ctx, l.sub, cw - 24, 2)) { ctx.fillText(t, x + 12, ty); ty += 24; }
+      if (l.chips) { ctx.fillStyle = '#ffcb05'; ctx.font = '700 20px -apple-system, Helvetica, Arial, sans-serif'; ctx.fillText(l.chips, x + 12, ty); }
+      if (l.price != null) {
+        ctx.fillStyle = '#ffffff'; ctx.font = '800 32px -apple-system, Helvetica, Arial, sans-serif'; ctx.textAlign = 'right';
+        const ptxt = eur(l.price); ctx.fillText(ptxt, x + cw - 12, y + ch - 14);
+        if (l.qty > 1) { const pw = ctx.measureText(ptxt).width; ctx.fillStyle = '#8f9ab0'; ctx.font = '400 18px -apple-system, Helvetica, Arial, sans-serif'; ctx.fillText('c/u', x + cw - 12 - pw - 8, y + ch - 14); }
+        ctx.textAlign = 'left';
+      }
+    }
+    ctx.fillStyle = '#4b566c'; ctx.font = '400 20px -apple-system, Helvetica, Arial, sans-serif';
+    ctx.fillText(`TCG Precios · ${new Date().toLocaleDateString('es-ES')}`, PAD, H - 26);
+    out.push(cv);
+  }
+  return out;
+}
+function shareText(lines, o) {
+  const total = lines.reduce((a, l) => a + (l.price ?? 0) * l.qty, 0);
+  const rows = lines.map((l, i) => `${i + 1}. ${l.name}${l.sub ? ` (${l.sub})` : ''}${l.chips ? ` · ${l.chips}` : ''}${l.price != null ? ` · ${eur(l.price)}${l.qty > 1 ? ' c/u' : ''}` : ''}`);
+  return `*${o.title}*\n${rows.join('\n')}${o.price !== 'none' && lines.some(l => l.price != null) ? `\n\nTotal: ${eur(total)}` : ''}${o.note ? `\n\n${o.note}` : ''}`;
+}
+async function shareFile(blob, name, text) {
+  const file = new File([blob], name, { type: 'image/png' });
+  try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], text }); return; } }
+  catch (e) { if (e && e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  toast('Imagen guardada: ábrela desde Fotos o Archivos y envíala por WhatsApp');
+}
+function openShareSheet() {
+  const items = shareData(), anyCard = items.some(d => !d.isProd), allProd = items.length && items.every(d => d.isProd);
+  const opt = { title: allProd ? 'Mis productos Pokémon' : 'Mis cartas Pokémon', price: 'none', pct: 90, cond: true, qty: true, info: true, note: '' };
+  openSheet(`<h2>Compartir ${items.length} ${allProd ? 'producto' : 'carta'}${items.length > 1 ? 's' : ''}</h2>
+    <div class="form">
+      <label>Título<input id="shTitle" type="text" value="${esc(opt.title)}"></label>
+      <label>Precios<select id="shPrice"><option value="none">No enseñar precios</option><option value="mkt">Valor de mercado (el que usa la app)</option><option value="ask">Precio que pido: valor × porcentaje</option></select></label>
+      <label id="shPctL" hidden>Porcentaje del valor<select id="shPct">${[...new Set([100, ...pcts])].sort((a, b) => b - a).map(p => `<option value="${p}" ${p === 90 ? 'selected' : ''}>${p} %</option>`).join('')}</select></label>
+      <label class="chk"><input id="shInfo" type="checkbox" checked> Colección, número e idioma</label>
+      ${anyCard ? '<label class="chk"><input id="shCond" type="checkbox" checked> Estado (si lo evaluaste)</label>' : ''}
+      <label class="chk"><input id="shQty" type="checkbox" checked> Cantidad (si tienes más de una)</label>
+      <label>Mensaje (opcional)<input id="shNote" type="text" placeholder="ej. Acepto cambios"></label>
+    </div>
+    <button class="primary" id="shImg" type="button">🖼 Crear imagen</button>
+    <button class="ghost" id="shTxt" type="button">📝 Enviar como texto</button>
+    <div id="shOut"></div>`);
+  const read = () => ({ title: $('shTitle').value.trim() || opt.title, price: $('shPrice').value, pct: +$('shPct').value, info: $('shInfo').checked, cond: $('shCond') ? $('shCond').checked : false, qty: $('shQty').checked, note: $('shNote').value.trim(), prod: allProd });
+  $('shPrice').onchange = () => { $('shPctL').hidden = $('shPrice').value !== 'ask'; };
+  $('shTxt').onclick = async () => {
+    const o = read(), text = shareText(items.map(d => shareLine(d, o)), o);
+    try { if (navigator.share) { await navigator.share({ text }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+  };
+  $('shImg').onclick = async () => {
+    const o = read(); $('shImg').disabled = true; $('shImg').textContent = 'Creando imagen…';
+    try {
+      const canvases = await makeShareCanvases(items.map(d => shareLine(d, o)), o);
+      const blobs = await Promise.all(canvases.map(cv => new Promise(res => cv.toBlob(res, 'image/png'))));
+      const text = o.note || '';
+      $('shOut').innerHTML = `<p class="stats">Toca <b>Enviar</b> y elige WhatsApp${blobs.length > 1 ? ` (son ${blobs.length} imágenes, envía cada una)` : ''}.</p>` + blobs.map((b, i) => `<div class="shotWrap"><img class="shot" src="${URL.createObjectURL(b)}" alt=""><button class="primary shSend" data-i="${i}" type="button">📤 Enviar${blobs.length > 1 ? ` ${i + 1} de ${blobs.length}` : ''}</button></div>`).join('');
+      $('shOut').querySelectorAll('.shSend').forEach(btn => { btn.onclick = () => shareFile(blobs[+btn.dataset.i], `mis-cartas-${+btn.dataset.i + 1}.png`, text); });
+      $('shImg').textContent = '🖼 Crear de nuevo'; $('shImg').disabled = false;
+      $('shOut').scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    } catch (e) { $('shOut').innerHTML = `<p class="msg">No se pudo crear la imagen: ${esc(e.message || e)}</p>`; $('shImg').textContent = '🖼 Crear imagen'; $('shImg').disabled = false; }
+  };
 }
 
 // ---------- Inicio ----------
